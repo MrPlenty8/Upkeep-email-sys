@@ -152,6 +152,16 @@ class GitHub(unittest.TestCase):
             self.assertNotIn(hidden, text)
         self.assertEqual(self.waiting(), 0)
 
+    def test_street_addresses_stay_in_the_app(self):
+        self.connect()
+        self.website(city='12 Avenue Kasavubu, Lubumbashi, DR Congo')
+        self.website(id='b'*32, city='7 Rue Example, Likasi')
+        text = self.told()
+        self.assertIn('to Lubumbashi, DR Congo', text)
+        self.assertIn('to an address in the app', text)
+        for hidden in ('Kasavubu', 'Rue'):
+            self.assertNotIn(hidden, text)
+
     def test_nothing_is_lost_when_github_fails(self):
         self.connect()
         self.website()

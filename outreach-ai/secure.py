@@ -268,6 +268,11 @@ def build():
                     web.logger.warning('New request email failed from one account')
         threading.Thread(target=deliver,daemon=True).start()
 
+    def area(place):
+        """Town and country for an alert. A full address stays in the app."""
+        short = ', '.join(place.split(',')[-2:] if place.count(',')>1 else [place]).strip()
+        return 'an address in the app' if len(short)>60 or any(x.isdecimal() for x in short) else ' '.join(short.split())
+
     @web.post('/website/requests')
     def website():
         request.max_content_length = 20_000
@@ -295,7 +300,7 @@ def build():
                 tell_owner(ref,details)
                 item = details['items'][0]  # never the client's name or contact details
                 with app.db() as c:
-                    github_alerts.add(c,f"New website request {ref}: {item['quantity'][:20]} x {item['description'][:80]}, to {details['destination']['city'][:40]}")
+                    github_alerts.add(c,f"New website request {ref}: {item['quantity'][:20]} x {item['description'][:80]}, to {area(details['destination']['city'])}")
         return reply(201 if details is not None else 200,f'Your reference is {ref}. We will contact you soon.',ref=ref)
 
     @web.get('/login')
