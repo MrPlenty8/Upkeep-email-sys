@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: hosted.env
+    environment:
+      OUTREACH_DB: /data/outreach.sqlite3
+    volumes:
+      - database:/data
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file: tunnel.env
+    depends_on:
+      - app
+volumes:
+  database:

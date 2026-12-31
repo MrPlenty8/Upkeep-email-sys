@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+import os, getpass, subprocess
+from pathlib import Path
+os.chdir('/opt/upkeep-outreach')
+os.umask(0o077)
+key = getpass.getpass('DeepSeek API key (hidden): ').strip()
+if not key.startswith('sk-') or not key.replace('-', '').isalnum():
+    raise SystemExit('Invalid key format')
+env = Path('vps.env')
+lines = [l for l in env.read_text().splitlines() if not l.startswith(('DEEPSEEK_API_KEY=', 'DEEPSEEK_MODEL='))]
+tmp = Path('vps.env.new')
+tmp.write_text('\n'.join(lines + ['DEEPSEEK_API_KEY='+key,'DEEPSEEK_MODEL=deepseek-flash','']))
+tmp.replace(env)
+subprocess.run(['docker','compose','-f','vps.yaml','up','-d','--force-recreate','app'],check=True)

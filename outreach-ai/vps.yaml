@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: vps.env
+    environment:
+      AUTH_MODE: access-key
+      OUTREACH_DB: /data/outreach.sqlite3
+    volumes:
+      - database:/data
+    ports:
+      - "127.0.0.1:8765:8765"
+    labels:
+      traefik.enable: "false"
+volumes:
+  database:

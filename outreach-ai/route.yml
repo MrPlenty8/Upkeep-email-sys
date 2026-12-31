@@ -1,0 +1,18 @@
+http:
+  routers:
+    upkeep-outreach:
+      rule: "Host(`outreach.2-25-240-90.sslip.io`)"
+      entryPoints: [websecure]
+      tls:
+        certResolver: letsencrypt
+      service: upkeep-outreach
+      middlewares: [upkeep-outreach-https]
+  middlewares:
+    upkeep-outreach-https:
+      headers:
+        stsSeconds: 2592000
+  services:
+    upkeep-outreach:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:8765

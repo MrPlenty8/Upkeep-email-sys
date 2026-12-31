@@ -29,3 +29,41 @@ Local, single-user prototype, binds to loopback only. Do not expose to the inter
 
 ## Tests
 `python3 -m unittest -v` runs isolated local tests with a mocked SMTP provider and no external sends.
+
+## Shared deployment on Oracle Cloud
+
+Use the hosted entry point for shared access. Run the local app only on loopback.
+The hosted service uses a separate empty database. Everyone admitted can read all
+contacts, messages and suppression records. Editors can also change data and send.
+
+1. Create an Always Free eligible Ubuntu VM with persistent boot storage. Check
+   the estimated cost before creation. Restrict SSH to your administrative IP.
+   Keep inbound HTTP, HTTPS and 8765 closed. Install Docker Engine and Compose.
+2. In Cloudflare Zero Trust, enable One-time PIN. Create a self-hosted Access
+   application covering the entire hostname on your Cloudflare-managed domain.
+   Allow only specific email addresses. Copy the team slug (the part before
+   .cloudflareaccess.com) and the application's AUD tag.
+3. Create a remotely managed Cloudflare Tunnel. Route that same hostname to
+   http://app:8765 on the Compose network. Keep the tunnel token private.
+4. Copy the outreach-ai deployment files to the VM. Create hosted.env and
+   tunnel.env there with mode 600. These files are excluded from Git.
+   Use the following format for hosted.env, replacing the sample values.
+
+       ACCESS_TEAM=your-team
+       ACCESS_AUD=your-application-audience
+       EDITORS=owner@example.com
+       VIEWERS=
+
+   Use comma-separated addresses. Add SMTP and DeepSeek settings here if needed.
+   Put only TUNNEL_TOKEN=your-tunnel-token in tunnel.env.
+5. From outreach-ai run docker compose config --quiet and docker compose up -d --build.
+   Check docker compose ps and docker compose logs app. Keep one app worker.
+   Verify an incognito visit requires Cloudflare login before the dashboard loads.
+   Check an allowed account and a denied account before importing contacts.
+6. Change access in both Cloudflare and hosted.env. Recreate the app with
+   docker compose up -d --force-recreate app and revoke removed users' Access sessions.
+   Back up the database volume regularly off the VM. Stop the app during file copies.
+   Never use docker compose down -v unless intentionally deleting the database.
+
+Run python3 -m unittest test_app check_hosted after installing requirements.txt.
+The hosted tests use temporary data and simulated Cloudflare signing keys.

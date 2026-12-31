@@ -13,8 +13,15 @@ LOCK=threading.Lock()
 EMAIL=re.compile(r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$')
 VAR=re.compile(r'\{\{\s*(\w+)\s*\}\}')
 FIELDS={'first_name','company','role','notes','sender_name','sender_company','objective','personalized_reason','opt_out'}
+from contextlib import contextmanager
+@contextmanager
 def db():
-    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; return c
+    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row
+    try:
+        with c:
+            yield c
+    finally:
+        c.close()
 def init():
     with db() as c:
         c.executescript('''CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,first_name TEXT,company TEXT,role TEXT,notes TEXT,permission TEXT NOT NULL); CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY,name TEXT,sender_name TEXT,sender_company TEXT,objective TEXT,subject TEXT,body TEXT); CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,campaign_id INTEGER,contact_id INTEGER,subject TEXT,body TEXT,status TEXT,error TEXT DEFAULT '',sent_at REAL,UNIQUE(campaign_id,contact_id)); CREATE TABLE IF NOT EXISTS suppression(email TEXT PRIMARY KEY);''')
@@ -83,6 +90,31 @@ def send(mid):
         with db() as c:c.execute("UPDATE messages SET status='sent',sent_at=? WHERE id=?",(time.time(),mid))
     return {'sent':True}
 
+def state():
+    with db() as c:
+        data={k:[dict(r) for r in c.execute(q)] for k,q in {'contacts':'SELECT * FROM contacts ORDER BY id','campaigns':'SELECT * FROM campaigns ORDER BY id DESC','messages':'SELECT m.*,t.email,t.company FROM messages m JOIN contacts t ON t.id=m.contact_id ORDER BY m.id DESC','suppression':'SELECT * FROM suppression'}.items()}
+    data['configured']={'ai':bool(os.getenv('DEEPSEEK_API_KEY')),'smtp':bool(os.getenv('SMTP_PASSWORD'))}
+    return data
+
+def action(path,p):
+    if path=='/api/import': out=import_csv(p['csv'])
+    elif path=='/api/campaign':
+        keys=('name','sender_name','sender_company','objective','subject','body'); vals=[p[k].strip() for k in keys]
+        if not all(vals) or set(VAR.findall(vals[-2]+vals[-1]))-FIELDS: raise ValueError('Missing fields or unknown template variables.')
+        with db() as c: cur=c.execute('INSERT INTO campaigns(name,sender_name,sender_company,objective,subject,body) VALUES(?,?,?,?,?,?)',vals);out={'id':cur.lastrowid}
+    elif path=='/api/generate':out=generate(int(p['campaign_id']),int(p['contact_id']))
+    elif path=='/api/approve':
+        with db() as c:
+            cur=c.execute("UPDATE messages SET status='approved' WHERE id=? AND status='review'",(int(p['id']),));out={'approved':bool(cur.rowcount)}
+    elif path=='/api/send':out=send(int(p['id']))
+    elif path=='/api/suppress':
+        e=p['email'].strip().lower()
+        if not EMAIL.fullmatch(e):raise ValueError('Invalid email.')
+        with LOCK,db() as c:c.execute('INSERT OR IGNORE INTO suppression VALUES(?)',(e,));c.execute("UPDATE messages SET status='suppressed' WHERE contact_id IN (SELECT id FROM contacts WHERE email=?) AND status IN ('review','approved')",(e,))
+        out={'suppressed':True}
+    else: raise KeyError(path)
+    return out
+
 class Handler(BaseHTTPRequestHandler):
     def respond(self,data,status=200,typ='application/json'):
         raw=json.dumps(data).encode() if typ=='application/json' else data.encode(); self.send_response(status); self.send_header('Content-Type',typ+'; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(raw)
@@ -90,9 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/': return self.respond((ROOT/'index.html').read_text().replace('__TOKEN__',TOKEN),typ='text/html')
         if self.headers.get('X-App-Token')!=TOKEN:return self.respond({'error':'Forbidden'},403)
         if self.path=='/api/state':
-            with db() as c:
-                data={k:[dict(r) for r in c.execute(q)] for k,q in {'contacts':'SELECT * FROM contacts ORDER BY id','campaigns':'SELECT * FROM campaigns ORDER BY id DESC','messages':'SELECT m.*,t.email,t.company FROM messages m JOIN contacts t ON t.id=m.contact_id ORDER BY m.id DESC','suppression':'SELECT * FROM suppression'}.items()}
-            data['configured']={'ai':bool(os.getenv('DEEPSEEK_API_KEY')),'smtp':bool(os.getenv('SMTP_PASSWORD'))};return self.respond(data)
+            return self.respond(state())
         self.respond({'error':'Not found'},404)
     def do_POST(self):
         if self.headers.get('X-App-Token')!=TOKEN:return self.respond({'error':'Forbidden'},403)
@@ -100,23 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0')); 
             if n>20_000_000: raise ValueError('Upload too large.')
             p=json.loads(self.rfile.read(n)); path=self.path
-            if path=='/api/import': out=import_csv(p['csv'])
-            elif path=='/api/campaign':
-                keys=('name','sender_name','sender_company','objective','subject','body'); vals=[p[k].strip() for k in keys]
-                if not all(vals) or set(VAR.findall(vals[-2]+vals[-1]))-FIELDS: raise ValueError('Missing fields or unknown template variables.')
-                with db() as c: cur=c.execute('INSERT INTO campaigns(name,sender_name,sender_company,objective,subject,body) VALUES(?,?,?,?,?,?)',vals);out={'id':cur.lastrowid}
-            elif path=='/api/generate':out=generate(int(p['campaign_id']),int(p['contact_id']))
-            elif path=='/api/approve':
-                with db() as c:
-                    cur=c.execute("UPDATE messages SET status='approved' WHERE id=? AND status='review'",(int(p['id']),));out={'approved':bool(cur.rowcount)}
-            elif path=='/api/send':out=send(int(p['id']))
-            elif path=='/api/suppress':
-                e=p['email'].strip().lower()
-                if not EMAIL.fullmatch(e):raise ValueError('Invalid email.')
-                with LOCK,db() as c:c.execute('INSERT OR IGNORE INTO suppression VALUES(?)',(e,));c.execute("UPDATE messages SET status='suppressed' WHERE contact_id IN (SELECT id FROM contacts WHERE email=?) AND status IN ('review','approved')",(e,))
-                out={'suppressed':True}
-            else:return self.respond({'error':'Not found'},404)
-            self.respond(out)
+            self.respond(action(path,p))
         except Exception as e:self.respond({'error':str(e) if isinstance(e,ValueError) else 'Operation failed; check inputs and configuration.'},400)
 if __name__=='__main__':
     init(); print('Open http://127.0.0.1:8765'); ThreadingHTTPServer(('127.0.0.1',8765),Handler).serve_forever()
