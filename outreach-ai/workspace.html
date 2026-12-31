@@ -17,8 +17,8 @@
 <div class="card prompt write">
 <div class="bar"><h2><i class="ico icon-ai"></i>Ask Outreach AI</h2><small id="aiSummary"></small></div>
 <textarea id="request" aria-label="Describe your campaign" maxlength="2500" placeholder="Write a short introduction for local retailers. Keep it friendly and ask for a 15-minute call."></textarea>
-<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Draft with AI</button></div>
-<small>Only your request and selected template details go to the provider. Review before saving.</small>
+<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Build campaign with AI</button></div>
+<small>AI writes the email, picks the list and timing, and prepares previews. Nothing is sent until you launch. Your request, template and list names go to the AI provider.</small>
 </div>
 
 <div class="split"><div>
@@ -53,20 +53,29 @@
 <p>Saving applies to future drafts only. Existing drafts and approvals stay unchanged.</p>
 <button id="save">Save campaign</button> <button type="button" id="undo" class="light" hidden>Undo AI edit</button>
 </form></div>
-<div class="card" id="batch" hidden><h2>Prepare personalized drafts</h2>
-<p id="eligible"></p><label>Maximum drafts<input type="number" id="limit" value="20" min="1" max="1000"></label>
-<button id="generate">Generate for review</button> <button id="stop" class="light" disabled>Stop after current draft</button>
-<p id="progress"></p></div>
+<div class="card" id="batch" hidden><h2>Send this campaign</h2>
+<div class="cols"><label>Send to<select id="audience"></select></label>
+<label>Send from<select id="sender"></select></label>
+<label>Skip anyone emailed in the last (days)<input type="number" id="days" value="30" min="1" max="3650"></label>
+<label>Start<input type="datetime-local" id="startAt"></label></div>
+<label>Your business postal address (added to every email, required for marketing)<input id="address" maxlength="300" autocomplete="street-address"></label>
+<label><input type="checkbox" id="office" checked> Only send on weekdays, 8:00 to 18:00 your time</label>
+<label><input type="checkbox" id="auto" checked> Send automatically. Untick to approve the drafts yourself first</label>
+<p id="eligible"></p>
+<button type="button" id="preview" class="light">Preview 3 real emails</button> <button type="button" id="launch" disabled>Launch campaign</button>
+<div id="samples"></div></div>
 </section>
 <section id="contacts" hidden><div class="card">
-<div class="write"><h2>Import contacts</h2><p>Upload a CSV with email, first_name, company, role, notes and permission. Use opt_in or existing_relationship for authorized recipients.</p>
-<div class="tools"><input id="file" type="file" accept=".csv,text/csv"><button id="import">Import CSV</button></div><hr></div>
+<div class="write"><h2>Import contacts</h2><p>Upload a CSV with an email column. First name, company, role and notes are used to personalize each email.</p>
+<div class="cols"><label>File<input id="file" type="file" accept=".csv,.txt,text/csv"></label><label>List name (optional)<input id="listName" maxlength="80" placeholder="Retailers, January"></label></div>
+<label>How did these contacts give permission?<select id="permission"><option value="">Use the permission column in my file</option><option value="opt_in">They signed up or asked to hear from us</option><option value="existing_relationship">They are existing customers or partners</option></select></label>
+<div class="tools"><button id="import">Import contacts</button></div><hr></div>
 <div class="tools"><input type="search" id="search" placeholder="Search email, company or name" aria-label="Search contacts"><select id="contactSort" aria-label="Contact order"><option value="name">Name A–Z</option><option value="company">Company A–Z</option><option value="email">Email A–Z</option><option value="id">Newest first</option></select></div>
 <div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Permission</th></tr></thead><tbody id="contactRows"></tbody></table></div><p id="found"></p></div></section>
 <section id="review" hidden>
 <div class="card"><div class="tools"><input type="search" id="messageSearch" placeholder="Search recipient or subject" aria-label="Search messages"><select id="campaignFilter" aria-label="Campaign"></select>
-<select id="filter" aria-label="Message status"><option value="">All statuses</option><option value="review">Awaiting review</option><option value="approved">Approved</option><option value="sent">Sent</option><option value="uncertain">Uncertain</option><option value="sending">Sending</option><option value="suppressed">Suppressed</option></select></div>
-<p>Check facts before approving. Sending requires separate confirmation for each recipient.</p></div>
+<select id="filter" aria-label="Message status"><option value="">All statuses</option><option value="review">Awaiting review</option><option value="approved">Approved</option><option value="sent">Sent</option><option value="uncertain">Uncertain</option><option value="sending">Sending</option><option value="suppressed">Suppressed</option><option value="skipped">Skipped</option><option value="failed">Failed</option></select><button id="approveAll" hidden></button></div>
+<p>Running campaigns send approved emails by themselves. You can also send one by hand.</p></div>
 <div id="messages"></div></section>
 <section id="connections" hidden><div class="card"><!--OWNER--></div></section>
 <section id="settings" hidden><div class="card"><h2>Suppression list</h2><p>Block a recipient across all campaigns. Existing review and approved drafts for this address will be suppressed.</p>
@@ -147,8 +156,13 @@ function mount(){
  if(owner)setupMail();
  window.onhashchange=navigate;navigate()
 }
-function counts(id){return state.messages.filter(m=>!id||m.campaign_id===id).reduce((a,m)=>{a[m.status]=(a[m.status]||0)+1;return a},{review:0,approved:0,sent:0,uncertain:0})}
-function review(status='',cid=''){$('filter').value=status;$('campaignFilter').value=cid;$('messageSearch').value='';renderMessages();go('review')}
+function counts(id){
+ const total={review:0,approved:0,sent:0,uncertain:0,failed:0};
+ for(const [cid,c] of Object.entries(state.counts))if(!id||Number(cid)===id)for(const [k,n] of Object.entries(c))total[k]=(total[k]||0)+n;
+ return total
+}
+function runFor(id){return state.runs.find(r=>r.campaign_id===id)}
+function review(status='',cid=''){$('filter').value=status;$('campaignFilter').value=cid;$('messageSearch').value='';renderMessages().catch(error);go('review')}
 function overview(){
  const c=counts(),root=$('metrics');root.replaceChildren();
  for(const [id,name,value,fn] of [['requests','New requests',state.requests.filter(r=>r.handling==='new').length,()=>openRequests('new')],['contacts','Contacts',state.contacts.length,()=>go('contacts')],['campaigns','Campaigns',state.campaigns.length,()=>go('campaigns')],['review','Awaiting review',c.review,()=>review('review')],['review','Sent',c.sent,()=>review('sent')]]){
@@ -157,10 +171,9 @@ function overview(){
  const recent=$('recent'),activity=$('activity'),queue=$('queue');for(const n of [recent,activity,queue])n.replaceChildren();
  for(const camp of state.campaigns.slice(0,4))campaignLine(recent,camp);
  if(!recent.children.length){empty(recent,'Start with a request above or create a campaign.')}
- const day=state.messages.filter(m=>m.sent_at>Date.now()/1000-86400).length;
- line(activity,day+' / '+state.limit+' accepted in 24 hours','One delivery per contact across campaigns');
- const sent=state.messages.filter(m=>m.status==='sent').sort((a,b)=>b.sent_at-a.sent_at).slice(0,4);
- for(const m of sent)line(activity,m.email,(m.sender_email||'Previous sender')+' · '+stamp(m.sent_at));
+ line(activity,state.day+' / '+state.mailboxes.reduce((a,b)=>a+b.limit,0)+' sent in 24 hours','Total daily limit across your sending accounts');
+ for(const r of state.runs.filter(r=>r.status==='paused'&&r.error))button(line(queue,(state.campaigns.find(c=>c.id===r.campaign_id)?.name||'Campaign')+' paused',r.error),'View',()=>go('campaigns'));
+ for(const m of state.recent)line(activity,m.email,(m.sender_email||'Previous sender')+' · '+stamp(m.sent_at));
  const incoming=state.requests.filter(r=>r.handling==='new');
  for(const r of incoming.slice(0,4))button(line(queue,r.contact.name+' · '+r.ref,summarize(r)),'Open',()=>openRequests('new',r.id));
  if(incoming.length>4)button(line(queue,'More new requests'),(incoming.length-4)+' →',()=>openRequests('new'));
@@ -204,6 +217,8 @@ function connections(){
    const r=line(root,box.email,full?box.provider+' · '+box.host+' · '+box.port:box.provider);
    status(r,box.check);
    if(full){
+    const lim=el(r,'input');lim.type='number';lim.min=1;lim.max=20000;lim.value=box.limit;lim.style.width='96px';lim.setAttribute('aria-label','Daily limit for '+box.email);
+    button(r,'Set daily limit',async()=>{if(!lim.reportValidity())return;await api('run/limit',{email:box.email,daily:Number(lim.value)});await refresh();note('Daily limit saved. Keep it within what your provider allows.')});
     button(r,'Check login',()=>recheck('mail/check',{email:box.email}));
     if(box.provider!=='Server')button(r,'Disconnect',async()=>{
       if(!confirm('Remove '+box.email+' from Outreach?'))return;
@@ -228,7 +243,17 @@ function setupMail(){
  catch(err){error(err)}finally{f.elements.password.value='';submit.disabled=false}}
 }
 function campaignLine(root,camp){
- const c=counts(camp.id),r=line(root,camp.name,c.review+' to review · '+c.approved+' approved · '+c.sent+' sent');
+ const c=counts(camp.id),run=runFor(camp.id);
+ const r=line(root,camp.name,c.sent+' sent · '+c.approved+' queued · '+c.review+' to review'+(run&&run.status!=='done'?' · '+run.remaining+' still to write':'')+(c.failed?' · '+c.failed+' failed':''));
+ if(run){
+  const later=run.status==='running'&&run.start_at*1000>Date.now();
+  tag(r,later?'Starts '+stamp(run.start_at):{running:'Running',paused:'Paused',done:'Finished'}[run.status],run.status==='running'?'ok':run.error?'bad':'');
+  if(run.error)el(r.firstChild,'small',run.error,'block');
+  if(manager&&run.status!=='done'){
+   const going=run.status==='running';
+   button(r,going?'Pause':'Resume',async()=>{await api('run/'+(going?'pause':'resume'),{campaign_id:camp.id});await refresh();note(going?'Campaign paused.':'Campaign resumed.')})
+  }
+ }
  if(writer)button(r,'Edit',()=>edit(camp));button(r,'Messages',()=>review('',camp.id),'link')
 }
 function campaigns(){
@@ -299,14 +324,18 @@ function contacts(){
  }
  more()
 }
-function renderMessages(){
- const root=$('messages');root.replaceChildren();const f=$('filter').value,cid=$('campaignFilter').value;
- const messages=state.messages.filter(m=>(!f||m.status===f)&&(!cid||m.campaign_id===Number(cid))&&matches('messageSearch',m.email,m.company,m.subject));
- if(!messages.length)empty(root,'No messages match this view.');
+let query=0;
+async function renderMessages(){
+ const root=$('messages'),mine=++query,cid=$('campaignFilter').value;
+ const waiting=cid?counts(Number(cid)).review:0;
+ $('approveAll').hidden=!manager||!waiting;$('approveAll').textContent='Approve all '+waiting;
  let index=0;
- function more(){
-  for(const m of messages.slice(index,index+50)){
-   const a=el(root,'details'),summary=el(a,'summary',m.email+' · '+m.subject+' ');tag(summary,m.status,m.status==='sent'?'ok':m.status==='uncertain'?'bad':'');
+ async function more(){
+  const page=await api('messages?'+new URLSearchParams({status:$('filter').value,campaign:cid||0,q:$('messageSearch').value,offset:index}));
+  if(mine!==query)return;
+  if(!index){root.replaceChildren();if(!page.total)empty(root,'No messages match this view.')}
+  for(const m of page.rows){
+   const a=el(root,'details'),summary=el(a,'summary',m.email+' · '+(m.subject||'No draft')+' ');tag(summary,m.status,m.status==='sent'?'ok':['uncertain','failed'].includes(m.status)?'bad':'');
    el(a,'p',(state.campaigns.find(c=>c.id===m.campaign_id)?.name||'')+(m.sender_email?' · From '+m.sender_email:''));
    el(a,'pre',m.body);if(m.error)el(a,'p',m.error);
    if(manager&&m.status==='review')button(a,'Approve',async()=>{const j=await api('approve',{id:m.id});await refresh();note(j.approved?'Approved for delivery.':'Refresh required. Status changed.')},'');
@@ -320,32 +349,59 @@ function renderMessages(){
     },'')
    }
   }
-  index+=50;if(index<messages.length)button(root,'Show more',()=>{root.lastChild.remove();more()})
+  index+=page.rows.length;
+  if(index<page.total){const b=button(root,'Show more',async()=>{await more();b.remove()})}
  }
- more()
+ await more()
 }
+bind($('approveAll'),async()=>{
+ const id=Number($('campaignFilter').value);
+ if(!confirm('Approve every waiting draft in this campaign?'))return;
+ const j=await api('run/approve',{campaign_id:id});await refresh();
+ note(j.approved+' approved.'+(runFor(id)?.status==='running'?' They will be sent automatically.':' Launch the campaign to send them.'))
+});
 const blank={name:'',objective:'',sender_name:'',sender_company:'',subject:'',body:''};
 function values(){return Object.fromEntries(new FormData(form))}
 function fill(data){for(const k of Object.keys(blank))if(k in data)fields.namedItem(k).value=data[k]}
 function edit(camp){
  if(running)throw Error('Wait for the current batch to finish.');
  if(original&&(JSON.stringify(values())!==original||!$('proposal').hidden)&&!confirm('Discard unsaved changes?'))return false;
- editing=camp?.id||null;fill(camp||blank);original=JSON.stringify(values());
+ plan=null;editing=camp?.id||null;const last=state.campaigns[0];
+ fill(camp||{...blank,sender_name:last?.sender_name||'',sender_company:last?.sender_company||''});original=JSON.stringify(values());
  $('editorTitle').textContent=camp?.name||'New campaign';$('instruction').value='';
  $('proposal').hidden=$('undo').hidden=true;$('duplicate').hidden=$('batch').hidden=!editing;
- $('progress').textContent='';eligibility();go('editor');return true
+ $('samples').replaceChildren();$('launch').disabled=true;$('launch').hidden=!manager;
+ const run=camp&&runFor(camp.id);
+ $('audience').value=run?.list||'';$('sender').value=run?.sender||$('sender').options[0]?.value||'';$('days').value=run?.days||30;
+ $('address').value=run?.address||state.runs.at(-1)?.address||'';$('startAt').value='';
+ if(run){$('office').checked=!!run.office;$('auto').checked=!!run.auto}
+ eligibility().catch(error);go('editor');return true
 }
-function eligibility(){
- const blocked=new Set(state.suppression.map(x=>x.email));
- const handled=new Set(state.messages.filter(m=>m.campaign_id===editing||['sent','sending','uncertain'].includes(m.status)).map(m=>m.contact_id));
- const contacts=state.contacts.filter(c=>!blocked.has(c.email)&&!handled.has(c.id));
- $('eligible').textContent=contacts.length+' eligible contacts. Already drafted, blocked or previously contacted leads are skipped.';
- return contacts
+async function eligibility(){
+ if(!editing)return;
+ const id=editing,j=await api('audience?'+new URLSearchParams({campaign:id,list:$('audience').value,days:$('days').value||30}));
+ if(id===editing)$('eligible').textContent=j.eligible+' more contacts can receive this campaign. Opted-out, recently emailed and already drafted contacts are left out.'
+}
+$('audience').onchange=$('days').onchange=()=>{$('launch').disabled=true;$('samples').replaceChildren();eligibility().catch(error)};
+let plan=null;
+function localTime(){const d=new Date();return d.toLocaleDateString('en-US',{weekday:'long'})+' '+new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+async function build(instruction){
+ note('AI is planning and writing your campaign…');
+ let result;
+ try{result=await api('compose',{...blank,instruction,plan:true,now:localTime()})}catch(err){await refresh();throw err}
+ if(!edit(null)){note('Request cancelled.');return}
+ fill(result);plan=result;$('request').value='';
+ if(!fields.namedItem('sender_name').value||!fields.namedItem('sender_company').value){
+  note('Your campaign is written. Add your sender name and company, then save. Previews follow automatically.');
+  fields.namedItem('sender_name').focus();return
+ }
+ await save(null)
 }
 async function suggest(home){
  if(!state.configured.ai)throw Error('Connect an AI provider in Connections first.');
  const instruction=$(home?'request':'instruction').value.trim();if(!instruction)throw Error('Describe your request first.');
  const camp=state.campaigns.find(c=>c.id===Number($('target').value));
+ if(home&&!camp)return build(instruction);
  const source=home?(camp||blank):values();
  const data=Object.fromEntries(Object.keys(blank).map(k=>[k,source[k]]));
  note('Writing your template…');
@@ -371,28 +427,39 @@ async function save(id){
  if(!form.reportValidity())return;
  if(!$('proposal').hidden)throw Error('Use or discard the AI suggestion before saving.');
  if(running)throw Error('Stop the current batch before editing the campaign.');
- const data=values(),j=await api('campaign',{...data,id});original='';await refresh();
- edit(state.campaigns.find(c=>c.id===j.id));note('Campaign saved. You can now generate review drafts.');$('batch').scrollIntoView({block:'center'})
+ const planned=plan,data=values(),j=await api('campaign',{...data,id});original='';await refresh();
+ edit(state.campaigns.find(c=>c.id===j.id));
+ if(planned){
+  $('audience').value=planned.list;$('days').value=planned.days;$('office').checked=planned.office;$('startAt').value=planned.start;
+  $('batch').scrollIntoView({block:'start'});await preview();return
+ }
+ note('Campaign saved. Preview it below, then launch.');$('batch').scrollIntoView({block:'center'})
 }
 bind($('duplicate'),()=>save(null));
 form.onsubmit=async e=>{e.preventDefault();$('save').disabled=true;try{await save(editing)}catch(err){error(err)}finally{$('save').disabled=false}};
-bind($('generate'),async()=>{
- if(!editing||original!==JSON.stringify(values())||!$('proposal').hidden)throw Error('Save your template before generating drafts.');
- if(!$('limit').reportValidity()||!$('limit').value)return;
- const contacts=eligibility().slice(0,Number($('limit').value)),id=editing;
- stopped=false;running=true;$('stop').disabled=false;let done=0;
- try{
-  for(const c of contacts){
-   if(stopped)break;
-   $('progress').textContent='Processing '+(done+1)+' of '+contacts.length;
-   const j=await api('generate',{campaign_id:id,contact_id:c.id});if(j.generated)done++
-  }
-  note(done+' drafts generated. Review before sending.')
- }finally{running=false;$('stop').disabled=true;$('progress').textContent=done+' drafts generated.';await refresh()}
+function ready(){
+ if(!editing||original!==JSON.stringify(values())||!$('proposal').hidden)throw Error('Save your template first.');
+ return $('days').reportValidity()
+}
+async function preview(){
+ if(!ready())return;
+ note('Writing previews…');
+ const j=await api('run/preview',{campaign_id:editing,list:$('audience').value,days:Number($('days').value)});
+ $('samples').replaceChildren();
+ for(const d of j.drafts){const box=el($('samples'),'div',null,'new');el(box,'small','To '+d.email);el(box,'h3',d.subject);el(box,'pre',d.body)}
+ await refresh();await eligibility();$('launch').disabled=!manager;note('These are real drafts. Check the list, timing and postal address, then launch.')
+}
+bind($('preview'),preview);
+bind($('launch'),async()=>{
+ if(!ready())return;
+ const auto=$('auto').checked,start=$('startAt').value;
+ const data={campaign_id:editing,sender:$('sender').value,list:$('audience').value,days:Number($('days').value),address:$('address').value,
+  start_at:start?Math.floor(new Date(start)/1000):0,office:$('office').checked,auto,tz:Intl.DateTimeFormat().resolvedOptions().timeZone};
+ if(!confirm(auto?'Launch and send automatically? The remaining emails are written and sent without individual review.':'Launch? Emails wait for your approval in Review & send.'))return;
+ await api('run/launch',data);await refresh();go('campaigns');note(auto?'Campaign launched. You can close this page, sending continues.':'Campaign launched. Approve drafts in Review & send.')
 });
-$('stop').onclick=()=>{stopped=true};
 bind($('import'),async()=>{const file=$('file').files[0];if(!file)throw Error('Choose a CSV file.');
- const j=await api('import',{csv:await file.text()});await refresh();note('Imported '+j.added+' · Skipped '+j.skipped)});
+ const j=await api('import',{csv:await file.text(),list:$('listName').value,permission:$('permission').value});await refresh();note('Added '+j.added+' new contacts. '+j.skipped+' were already saved or could not be used.')});
 bind($('suppress'),async()=>{await api('suppress',{email:$('suppressEmail').value});$('suppressEmail').value='';await refresh();note('Address suppressed.')});
 async function refresh(){
  const first=!state;state=await api('state');
@@ -402,7 +469,13 @@ async function refresh(){
   for(const camp of state.campaigns)option(select,camp.id,(id==='target'?'Revise · ':'')+camp.name);
   if([...select.options].some(o=>o.value===value))select.value=value
  }
- $('quickAccess').hidden=state.has_passkey;connections();overview();renderRequests();campaigns();contacts();renderMessages();eligibility();
+ const lists=[['','Everyone'],...state.lists.map(l=>[l.name,l.name+' ('+l.size+')'])];
+ const from=[...state.mailboxes.map(b=>[b.email,b.email]),...(state.mailboxes.length>1?[['','Share across all accounts']]:[])];
+ for(const [id,items] of [['audience',lists],['sender',from]]){
+  const select=$(id),value=select.value;select.replaceChildren();for(const [v,l] of items)option(select,v,l);
+  if(!first&&items.some(i=>i[0]===value))select.value=value
+ }
+ $('quickAccess').hidden=state.has_passkey;connections();overview();renderRequests();campaigns();contacts();await renderMessages();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }
@@ -418,8 +491,13 @@ setInterval(async()=>{
  }catch{}
 },60000);
 $('campaignSearch').oninput=$('campaignSort').onchange=campaigns;
-$('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=renderMessages;
-$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Draft with AI'};
+let typing;const showMessages=()=>{clearTimeout(typing);typing=setTimeout(()=>renderMessages().catch(error),250)};
+$('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=showMessages;
+setInterval(async()=>{
+ if(document.hidden||!state?.runs.some(r=>r.status==='running'))return;
+ try{Object.assign(state,await api('progress'));overview();campaigns()}catch{}
+},10000);
+$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Build campaign with AI'};
 $('close').onclick=()=>note();
 $('logout').onclick=async e=>{e.preventDefault();try{await api('../security/logout',{});location.replace('/login')}catch(err){error(err)}};
 bind($('quickKey'),async()=>{

@@ -77,9 +77,6 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.post('api/request-status', id=key, handling='contacted').status_code, 200)
         self.assertEqual(self.requests()[0]['handling'], 'contacted')
         self.assertEqual(self.post('api/request-status', id=key, handling='other').status_code, 400)
-        with app.db() as c:
-            c.execute("UPDATE users SET role='viewer'")
-        self.assertEqual(self.post('api/request-status', id=key, handling='closed').status_code, 403)
 
     def test_background_refresh_does_not_keep_people_signed_in(self):
         self.enroll()

@@ -84,14 +84,16 @@ offline. Access key plus a recovery code works once per code. For passkeys
 use the current HTTPS hostname and a recent browser. Enroll again after a
 hostname change using the key and authenticator. Never share these secrets.
 
-The owner can create individual passkey invitations under Security → Team access.
+Any owner can create individual passkey invitations under Security → Team access.
 Each private link is shown once, expires after 24 hours and must be delivered
 privately to the intended recipient. The app checks the invited address but
 does not independently verify mailbox ownership. Reissuing cancels the old link.
-Admins can approve and send emails. Staff can import contacts and create drafts.
-Viewers can read the workspace. Only the owner manages access and integrations.
-Returning to owner-only mode suspends other users, signs them out and cancels
-pending invitations. Remove and reinvite a member to recover a lost passkey.
+Everyone is an owner and can see and control everything, including accounts and
+connections. Existing members and pending invitations become owners on upgrade.
+The EDITORS account cannot be suspended or removed, so access can always be
+recovered from the VPS. All owners are emailed when a campaign finishes or
+pauses itself. Send a new invitation to recover a lost passkey.
+Remove all of their passkeys first by removing the member if a device was stolen.
 Editors in the legacy deployment are not transferred. The secure deployment
 requires one EDITORS address for the owner. Keep vps.env and all keys private.
 To confirm a fresh sign-in before sensitive changes, use Verify again.
@@ -108,6 +110,39 @@ Reconcile before resuming access or delivery.
 The old verify_vps.py script only applies to the legacy access-key deployment.
 Test the secure login using python -m unittest check_secure in an isolated
 environment. Do not run test enrollments against production accounts.
+
+## Automatic campaigns (VPS deployment)
+
+This section applies to the hosted workspace and replaces the one-by-one
+sending workflow described for the local app.
+
+1. Contacts: import a CSV, optionally into a named list. If the file has no
+   permission column, choose how the contacts gave permission.
+2. Overview: describe the campaign. AI writes it, picks the list and timing,
+   saves it and prepares previews. List names and sizes go to the AI provider,
+   and personalizing sends each contact's company, role and notes.
+3. Send this campaign: choose a list, sender and start time, enter your postal
+   address, preview three real emails and launch.
+
+autopilot.py then writes and sends in the background, also after sign-out or a
+restart. With automatic sending off, drafts wait for approval in Review & send.
+Pause a campaign before editing it. Preparation stays at most 300 emails ahead.
+
+Each sender has its own daily limit (DAILY_LIMIT, default 50) which any owner
+can change under Connections. Sends are spaced out. A campaign can share the
+work across all senders. Contacts emailed within the chosen number of days are
+skipped. A campaign pauses itself on login failures, repeated refusals or AI
+errors, and shows the reason. Unclear deliveries are never retried.
+
+Every email has a signed unsubscribe link and one-click unsubscribe headers.
+Changing FACTOR_KEY breaks links in emails already sent. Replies, including
+"unsubscribe" replies, and later bounces are not read by the app. Check the
+mailbox and add those addresses to Opt-outs.
+
+Run exactly one app process per database, otherwise campaigns run twice.
+
+Sessions last 12 hours, or 4 hours without activity. Each person can register
+several devices. A new invitation to an existing member adds a device.
 
 ## Client requests from Upkip
 

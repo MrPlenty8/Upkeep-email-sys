@@ -45,7 +45,7 @@ class Security(unittest.TestCase):
         self.enroll()
         self.assertEqual(self.post('auth/key',code=self.code,**self.key).status_code,403)
         self.assertTrue(self.post('security/list').json['only'])
-        self.assertEqual(self.post('security/invite',email='b@example.com',role='manager').status_code,403)
+        self.assertEqual(self.post('security/invite',email='b@example.com').status_code,403)  # Needs explicit confirmation.
         self.assertIn('challenge',self.post('security/register').json)
         code=self.post('security/codes').json['secret'].splitlines()[0]
         self.post('security/all')
@@ -68,6 +68,7 @@ class Security(unittest.TestCase):
     def test_expiry(self):
         self.enroll()
         self.timer.return_value+=301
-        self.assertEqual(self.post('api/send',id=1).status_code,428)
-        self.timer.return_value+=901
+        self.assertEqual(self.post('security/codes').status_code,428)
+        self.assertEqual(self.post('api/approve',id=1).status_code,200)
+        self.timer.return_value+=s.IDLE+1
         self.assertEqual(self.post('security/list').status_code,401)

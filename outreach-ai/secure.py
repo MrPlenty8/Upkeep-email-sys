@@ -22,8 +22,12 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from cryptography.fernet import Fernet
 
 import app
+import autopilot
 import client_requests
 import delivery
+
+IDLE = 4*3600      # Sign out after this long without activity.
+LONGEST = 12*3600  # Sign in again at least this often.
 
 
 def digest(value):
@@ -57,6 +61,7 @@ def build():
           cred TEXT UNIQUE, pub BLOB, counter INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,email TEXT,started INTEGER,
           seen INTEGER,verified INTEGER,ip TEXT,device TEXT);
+        CREATE TABLE IF NOT EXISTS passkeys(cred TEXT PRIMARY KEY,email TEXT,pub BLOB,counter INTEGER);
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
         """)
@@ -65,6 +70,10 @@ def build():
             c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
         c.execute("INSERT OR IGNORE INTO users(email,role,keyhash) VALUES(?, 'owner',?)",
                   (owner, json.loads(os.environ['KEY_DIGESTS'])[owner]))
+        # Everyone in the workspace is an owner with the same access.
+        c.execute("UPDATE users SET role='owner'")
+        c.execute("UPDATE invitations SET role='owner'")
+        c.execute('INSERT OR IGNORE INTO passkeys SELECT cred,email,pub,counter FROM users WHERE cred IS NOT NULL')
         c.execute('DELETE FROM sessions')
         c.execute('DELETE FROM challenges')
 
@@ -102,8 +111,8 @@ def build():
         g.now = int(time.time())
         g.device = request.user_agent.string[:180]
         g.email = ''
-        if request.endpoint == 'intake':
-            return  # signed by Upkip instead of a user session
+        if request.endpoint in ('unsubscribe','intake'):
+            return  # signed link, or signed by Upkip, instead of a user session
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
         if request.endpoint in ('signin','auth','version','static'):
@@ -111,7 +120,7 @@ def build():
         g.sid = digest(session.get('sid',''))
         with app.db() as c:
             row = c.execute("""SELECT s.*,u.role,u.active FROM sessions s JOIN users u USING(email)
-                WHERE id=? AND started>? AND seen>?""",(g.sid,g.now-28800,g.now-900)).fetchone()
+                WHERE id=? AND started>? AND seen>?""",(g.sid,g.now-LONGEST,g.now-IDLE)).fetchone()
             if not allowed(c,row):
                 if request.path == '/ai':
                     return redirect('/login?next=ai')
@@ -124,7 +133,7 @@ def build():
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
                 abort(403)
-            if request.endpoint != 'request_feed':  # Background refresh is not activity.
+            if request.endpoint not in ('progress','request_feed'):  # Polling is not activity.
                 c.execute('UPDATE sessions SET seen=? WHERE id=?',(g.now,g.sid))
 
     @web.after_request
@@ -154,7 +163,7 @@ def build():
               document.addEventListener('visibilitychange',lock);
               window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
             })()
-            </script>'''
+            </script>'''.replace('900000',str(IDLE*1000))
         return html.replace('<script>',f'<script nonce="{g.nonce}">').replace('__TOKEN__',g.get('token',''))
 
     @web.errorhandler(401)
@@ -187,6 +196,7 @@ def build():
             return client_requests.receive(json.loads(raw))
         except ValueError as exc:
             return {'error':'Invalid JSON.' if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)) else str(exc)},422
+
 
     @web.get('/login')
     def signin():
@@ -225,6 +235,10 @@ def build():
         credential=base64.urlsafe_b64encode(result.credential_id).decode().rstrip('=')
         return credential,result.credential_public_key,result.sign_count
 
+    def save_key(c,email,cred,pub,count):
+        c.execute('INSERT INTO passkeys VALUES(?,?,?,?)',(cred,email,pub,count))
+        c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',(cred,pub,count,email))
+
     def accept_invitation(c,op,p):
         email=p['email'].strip().lower()
         token_hash=digest(p['invite'])
@@ -236,8 +250,12 @@ def build():
         if op=='join-options':
             return challenge(c,purpose,registration_options(email))
         cred,pub,count=register(c,p,purpose)
-        c.execute('INSERT INTO users(email,role,keyhash,cred,pub,counter) VALUES(?,?,?,?,?,?)',
-                  (email,invite['role'],digest(secrets.token_urlsafe(32)),cred,pub,count))
+        # An invitation for an existing member adds a device.
+        c.execute('INSERT OR IGNORE INTO users(email,role,keyhash) VALUES(?,?,?)',
+                  (email,'owner',digest(secrets.token_urlsafe(32))))
+        if not c.execute('SELECT 1 FROM users WHERE email=? AND active=1',(email,)).fetchone():
+            raise ValueError()
+        save_key(c,email,cred,pub,count)
         c.execute('DELETE FROM invitations WHERE email=?',(email,))
         log(c,'Invitation accepted',email)
         return c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -252,12 +270,12 @@ def build():
                 return user
         elif op=='passkey':
             cred = p['credential']
-            user = c.execute('SELECT * FROM users WHERE cred=?',(cred['id'],)).fetchone()
+            user = c.execute('SELECT u.email,u.active,k.pub,k.counter FROM passkeys k JOIN users u USING(email) WHERE k.cred=?',(cred['id'],)).fetchone()
             if not allowed(c,user):
                 raise ValueError()
             result = wa.verify_authentication_response(credential=cred,credential_public_key=user['pub'],
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
-            c.execute('UPDATE users SET counter=? WHERE email=?',(result.new_sign_count,user['email']))
+            c.execute('UPDATE passkeys SET counter=? WHERE cred=?',(result.new_sign_count,cred['id']))
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -294,7 +312,7 @@ def build():
         email = user['email']
         session.clear()
         session.update(sid=secrets.token_urlsafe(),csrf=secrets.token_urlsafe())
-        c.execute('DELETE FROM sessions WHERE seen<=? OR started<=?',(g.now-900,g.now-28800))
+        c.execute('DELETE FROM sessions WHERE seen<=? OR started<=?',(g.now-IDLE,g.now-LONGEST))
         c.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)',
                   (digest(session['sid']),email,g.now,g.now,g.now,request.remote_addr,g.device))
         new = not c.execute("SELECT 1 FROM events WHERE email=? AND device=? AND ip=? AND event LIKE 'Login %'",
@@ -416,6 +434,109 @@ def build():
             log(c,'SMTP '+operation+' '+email)
         return {'ok':True}
 
+    # Signed opt-out links work without an account.
+    def signature(email):
+        return hmac.new(os.environ['FACTOR_KEY'].encode(),b'unsubscribe:'+email.encode(),hashlib.sha256).hexdigest()[:32]
+
+    def opt_out_link(email):
+        return origin+'/u/'+base64.urlsafe_b64encode(email.encode()).decode().rstrip('=')+'.'+signature(email)
+
+    @web.route('/u/<token>',methods=['GET','POST'])
+    def unsubscribe(token):
+        try:
+            name,sig=token.split('.')
+            email=base64.urlsafe_b64decode(name+'='*(-len(name)%4)).decode()
+        except ValueError:
+            abort(404)
+        if not hmac.compare_digest(sig.encode(),signature(email).encode()):
+            abort(404)
+        shell='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unsubscribe</title><link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
+<body class="signin"><form method="post">%s</form></html>'''
+        if request.method=='GET':  # Mail scanners open links, so opting out takes a click.
+            return shell % '<h1>Unsubscribe</h1><p>Stop all further emails to this address.</p><button>Unsubscribe</button>'
+        app.action('/api/suppress',{'email':email})
+        return shell % '<h1>You are unsubscribed</h1><p>We will not email this address again.</p>'
+
+    def notify(subject,message):
+        """Tell every owner, using the first sending account that works."""
+        with app.db() as c:
+            people=[r[0] for r in c.execute('SELECT email,active FROM users') if r[1] and (r[0]==owner or not owner_only(c))]
+        def deliver():
+            for account in smtp_accounts():
+                try:
+                    with delivery.connect(account) as smtp:
+                        for person in people:
+                            mail=EmailMessage()
+                            mail['From'],mail['To'],mail['Subject']=account['email'],person,'Outreach · '+subject
+                            mail.set_content(message+'\n\n'+origin+'/#campaigns')
+                            smtp.send_message(mail)
+                    return
+                except Exception:
+                    web.logger.warning('Campaign notice not sent from one account')
+        threading.Thread(target=deliver,daemon=True).start()
+
+    engine=web.autopilot=autopilot.Engine(active_ai,smtp_accounts,mark,opt_out_link,int(os.getenv('DAILY_LIMIT','50')),notify)
+
+    @web.get('/api/progress')
+    def progress():
+        return engine.progress(),200,{'X-Background':'1'}
+
+    @web.get('/api/messages')
+    def messages():
+        a=request.args
+        cid,offset=a.get('campaign',0,int),max(0,a.get('offset',0,int))
+        like='%'+a.get('q','').strip().replace('!','!!').replace('%','!%').replace('_','!_')+'%'
+        where=''' FROM messages m JOIN contacts t ON t.id=m.contact_id WHERE (?='' OR m.status=?) AND (?=0 OR m.campaign_id=?)
+            AND (t.email||' '||COALESCE(t.company,'')||' '||m.subject) LIKE ? ESCAPE '!' '''
+        args=(a.get('status',''),a.get('status',''),cid,cid,like)
+        with app.db() as c:
+            return dict(total=c.execute('SELECT COUNT(*)'+where,args).fetchone()[0],
+                        rows=[dict(r) for r in c.execute('SELECT m.*,t.email,t.company'+where+'ORDER BY m.id DESC LIMIT 50 OFFSET ?',(*args,offset))])
+
+    @web.get('/api/audience')
+    def audience():
+        a=request.args
+        return {'eligible':engine.eligible(a.get('campaign',0,int),a.get('list',''),max(1,a.get('days',30,int)))}
+
+    @web.post('/api/run/<op>')
+    def run(op):
+        require_owner()
+        p=request.get_json()
+        try:
+            result={'ok':True}
+            if op=='limit':
+                require_owner()
+                account_for(p['email'])
+                daily=int(p['daily'])
+                if not 1<=daily<=20000:
+                    raise ValueError('Enter a daily limit from 1 to 20,000.')
+                with app.db() as c:
+                    c.execute('INSERT OR REPLACE INTO sender_limits VALUES(?,?)',(p['email'],daily))
+                    log(c,f"Daily limit {p['email']} {daily}")
+                return result
+            cid=int(p['campaign_id'])
+            if op=='preview':
+                return {'drafts':engine.preview(cid,str(p.get('list') or ''),max(1,int(p.get('days',30))))}
+            if op=='launch':
+                engine.launch(cid,p)
+            elif op=='pause':
+                engine.pause(cid)
+            elif op=='resume':
+                engine.resume(cid)
+            elif op=='approve':
+                with app.db() as c:
+                    result['approved']=c.execute("UPDATE messages SET status='approved' WHERE campaign_id=? AND status='review'",(cid,)).rowcount
+            else:
+                abort(404)
+        except ValueError as exc:
+            return {'error':str(exc)},400
+        except (KeyError,TypeError,AttributeError):
+            return {'error':'Invalid request.'},400
+        with app.db() as c:
+            log(c,f'Campaign {op} {cid}')
+        return result
+
     @web.post('/api/connection-check')
     def check_active_ai():
         require_owner()
@@ -432,7 +553,7 @@ def build():
         return {'ok':True}
 
     def require_owner():
-        if g.role != 'owner' or g.email != owner:
+        if g.role != 'owner':
             abort(403)
 
     # Only one pending owner change. Keep the key off the client and out of logs.
@@ -507,7 +628,7 @@ def build():
     @web.get('/')
     def dashboard():
         html=page('workspace.html')
-        if g.role=='owner' and g.email==owner:
+        if g.role=='owner':
             html=html.replace('<!--OWNER-->',(app.ROOT/'mail-settings.html').read_text())
         return html
 
@@ -518,10 +639,12 @@ def build():
     @web.get('/api/state')
     def state():
         config=active_ai()
-        data=app.state(config)
-        owner_view=g.role=='owner' and g.email==owner
-        data.update(role=g.role,limit=int(os.getenv('DAILY_LIMIT','50')))
+        data=app.state(config,light=True)
+        data.update(engine.progress())
+        owner_view=g.role=='owner'
+        data.update(role=g.role)
         with app.db() as c:
+            data['lists']=[dict(r) for r in c.execute('SELECT name,COUNT(*) AS size FROM lists GROUP BY name ORDER BY name')]
             data['has_passkey']=bool(c.execute('SELECT cred FROM users WHERE email=?',(g.email,)).fetchone()[0])
             checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
@@ -530,7 +653,8 @@ def build():
         data['mailboxes']=[]
         for account in smtp_accounts():
             email=account['email']
-            item=dict(email=email,provider=account['provider'],check=checks.get(email))
+            item=dict(email=email,provider=account['provider'],check=checks.get(email),
+                      limit=engine.limit(email),used=engine.usage(email)[0])
             if owner_view:
                 item.update(host=account['host'],port=account['port'])
             data['mailboxes'].append(item)
@@ -541,24 +665,32 @@ def build():
 
     @web.post('/api/<op>')
     def action(op):
-        if g.role=='viewer' or (g.role=='staff' and op not in ('campaign','import','generate','compose','request-status')):
-            abort(403)
-        if op in ('send','approve','suppress') and not g.fresh:
-            return {'error':'Sign in again before this action.'},428
+        require_owner()
         payload=request.get_json()
         if not isinstance(payload,dict):
             abort(400)
         try:
             if op=='send':
                 account=account_for(payload.get('email'))
-                result=app.send(int(payload['id']),account)
+                with app.db() as c:
+                    row=c.execute('SELECT r.address,r.days FROM messages m JOIN runs r USING(campaign_id) WHERE m.id=?',(int(payload['id']),)).fetchone()
+                result=app.send(int(payload['id']),account,limit=engine.limit(account['email']),link=opt_out_link,
+                                address=row['address'] if row else '',days=row['days'] if row else None)
                 mark(account['email'],True)
             elif op=='request-status':
                 result=client_requests.set_handling(payload.get('id'),payload.get('handling'))
+            elif op=='compose' and payload.get('plan') is True:
+                with app.db() as c:
+                    lists=[dict(r) for r in c.execute('SELECT name,COUNT(*) AS size FROM lists GROUP BY name ORDER BY name')]
+                result=app.compose(payload,active_ai(),lists)
+                mark('ai',True)
             else:
                 result=app.action(request.path,payload,active_ai() if op in ('generate','compose') else None)
                 if op=='compose':
                     mark('ai',True)
+        except app.SenderError as exc:
+            mark(account['email'],False,str(exc))
+            return {'error':str(exc)},400
         except ValueError as exc:
             if op in ('generate','compose') and str(exc).startswith(('DeepSeek HTTP','OpenCode Go','AI response','Unable to verify','DeepSeek rate')):
                 mark('ai',False,str(exc))
@@ -588,12 +720,12 @@ def build():
                 log(c,op)
                 return {'next':'/login'}
             if op=='list':
-                c.execute("DELETE FROM sessions WHERE seen<=? OR started<=?",(g.now-900,g.now-28800))
+                c.execute("DELETE FROM sessions WHERE seen<=? OR started<=?",(g.now-IDLE,g.now-LONGEST))
                 scope = () if g.role=='owner' else (g.email,)
                 where = '' if not scope else ' WHERE email=?'
                 def rows(sql):
                     return [dict(r) for r in c.execute(sql,scope)]
-                return dict(current=g.sid,owner=g.role=='owner',only=owner_only(c),email=g.email,
+                return dict(current=g.sid,owner=g.role=='owner',main=owner,only=owner_only(c),email=g.email,
                     invitations=rows('SELECT email,role,expires FROM invitations') if g.role=='owner' else [],
                     accounts=rows('SELECT email,role,active,cred IS NOT NULL AS passkey,last_step>0 AS fallback FROM users'+where),
                     sessions=rows('SELECT id,email,ip,device,seen FROM sessions'+where),
@@ -612,40 +744,32 @@ def build():
                     cred,pub,count=register(c,p,g.sid)
                 except Exception:
                     abort(403)
-                c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',(cred,pub,count,g.email))
+                save_key(c,g.email,cred,pub,count)
             elif op=='codes':
                 codes=[secrets.token_hex(10) for _ in range(8)]
                 c.execute('UPDATE users SET recovery=? WHERE email=?',(json.dumps(list(map(digest,codes))),g.email))
                 result={'secret':'\n'.join(codes)}
             elif op=='remove-passkey':
                 c.execute('UPDATE users SET cred=NULL,pub=NULL WHERE email=?',(g.email,))
+                c.execute('DELETE FROM passkeys WHERE email=?',(g.email,))
             elif op=='revoke':
                 c.execute('DELETE FROM sessions WHERE id=? AND (email=? OR ?="owner")',(p['id'],g.email,g.role))
             elif op=='all':
-                if g.role=='owner':
-                    c.execute('DELETE FROM sessions')
-                else:
-                    c.execute('DELETE FROM sessions WHERE email=?',(g.email,))
+                c.execute('DELETE FROM sessions WHERE email=?',(g.email,))
                 session.clear()
                 result={'next':'/login'}
-            elif op=='owner-only':
-                require_owner()
-                c.execute('UPDATE team_policy SET only_owner=1')
-                c.execute('DELETE FROM invitations')
-                c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
-                c.execute('DELETE FROM sessions WHERE email<>?',(owner,))
-            elif g.role=='owner' and g.email==owner and target!=owner and app.EMAIL.fullmatch(target):
+            elif g.role=='owner' and target not in (owner,g.email) and app.EMAIL.fullmatch(target):
                 if op=='invite':
                     if owner_only(c) and p.get('enable_team') is not True:
                         abort(403)
-                    if p.get('role') not in ('admin','staff','viewer') or len(target)>254:
+                    if len(target)>254:
                         abort(403)
-                    if c.execute('SELECT 1 FROM users WHERE email=?',(target,)).fetchone():
-                        return {'error':'Account already exists. Manage it in Accounts.'},409
+                    if c.execute('SELECT 1 FROM users WHERE email=? AND active=0',(target,)).fetchone():
+                        return {'error':'This account is suspended. Enable it first.'},409
                     c.execute('UPDATE team_policy SET only_owner=0')
                     key=secrets.token_urlsafe(32)
                     c.execute('INSERT OR REPLACE INTO invitations VALUES(?,?,?,?)',
-                              (target,p['role'],digest(key),g.now+86400))
+                              (target,'owner',digest(key),g.now+86400))
                     result={'secret':origin+'/login#invite='+key}
                 elif op=='cancel':
                     c.execute('DELETE FROM invitations WHERE email=?',(target,))
@@ -657,6 +781,7 @@ def build():
                     c.execute('UPDATE users SET active=? WHERE email=?',(op=='enable',target))
                 elif op=='remove':
                     c.execute('DELETE FROM users WHERE email=?',(target,))
+                    c.execute('DELETE FROM passkeys WHERE email=?',(target,))
                     c.execute('DELETE FROM invitations WHERE email=?',(target,))
                 else:
                     abort(403)

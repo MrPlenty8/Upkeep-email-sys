@@ -28,18 +28,39 @@ def init():
         c.executescript('''CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,first_name TEXT,company TEXT,role TEXT,notes TEXT,permission TEXT NOT NULL); CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY,name TEXT,sender_name TEXT,sender_company TEXT,objective TEXT,subject TEXT,body TEXT); CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,campaign_id INTEGER,contact_id INTEGER,subject TEXT,body TEXT,status TEXT,error TEXT DEFAULT '',sent_at REAL,UNIQUE(campaign_id,contact_id)); CREATE TABLE IF NOT EXISTS suppression(email TEXT PRIMARY KEY);''')
         if 'sender_email' not in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
             c.execute("ALTER TABLE messages ADD COLUMN sender_email TEXT")
+        if 'preview' not in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
+            c.execute("ALTER TABLE messages ADD COLUMN preview INTEGER DEFAULT 0")
+        c.executescript('''CREATE TABLE IF NOT EXISTS lists(name TEXT,contact_id INTEGER,PRIMARY KEY(name,contact_id));
+            CREATE INDEX IF NOT EXISTS message_contact ON messages(contact_id);
+            CREATE INDEX IF NOT EXISTS message_status ON messages(campaign_id,status);
+            CREATE INDEX IF NOT EXISTS message_sender ON messages(sender_email,sent_at);''')
         c.execute("UPDATE messages SET status='uncertain' WHERE status='sending'")
-def import_csv(raw):
-    reader=csv.DictReader(io.StringIO(raw.lstrip('\ufeff'))); required={'email','permission'}
-    if not required.issubset(reader.fieldnames or []): raise ValueError('CSV requires email and permission columns.')
+class SenderError(ValueError):
+    """The sending account cannot deliver. The message was not sent and stays approved."""
+class Rejected(ValueError):
+    """The server permanently refused this recipient."""
+ALIASES={'email_address':'email','e_mail':'email','mail':'email','firstname':'first_name','name':'first_name',
+         'full_name':'first_name','company_name':'company','organization':'company','business':'company',
+         'title':'role','job_title':'role','position':'role','note':'notes'}
+PERMISSIONS=('opt_in','existing_relationship')
+def import_csv(raw,name='',default=''):
+    raw=raw.lstrip('\ufeff'); head=raw.split('\n',1)[0]; name=name.strip()[:80]
+    reader=csv.DictReader(io.StringIO(raw),delimiter=max(',;\t',key=head.count))
+    if default and default not in PERMISSIONS: raise ValueError('Choose how these contacts gave permission.')
+    fields=[re.sub(r'\W+','_',(f or '').strip().lower()).strip('_') for f in reader.fieldnames or []]
+    fields=[ALIASES[f] if f in ALIASES and ALIASES[f] not in fields else f for f in fields]
+    if 'email' not in fields: raise ValueError('The file needs an email column.')
+    if 'permission' not in fields and not default: raise ValueError('Add a permission column or choose how these contacts gave permission.')
+    reader.fieldnames=fields
     counts={'added':0,'skipped':0}
     with db() as c:
         for row in reader:
-            e=(row.get('email') or '').strip().lower(); permission=(row.get('permission') or '').strip().lower()
-            if not EMAIL.fullmatch(e) or len(e)>254 or permission not in ('opt_in','existing_relationship'):
+            e=(row.get('email') or '').strip().lower(); permission=(row.get('permission') or default).strip().lower()
+            if not EMAIL.fullmatch(e) or len(e)>254 or permission not in PERMISSIONS:
                 counts['skipped']+=1; continue
             vals=[(row.get(k) or '').strip()[:1000] for k in ('first_name','company','role','notes')]
             cur=c.execute('INSERT OR IGNORE INTO contacts(email,first_name,company,role,notes,permission) VALUES(?,?,?,?,?,?)',(e,*vals,permission)); counts['added' if cur.rowcount else 'skipped']+=1
+            if name: c.execute('INSERT OR IGNORE INTO lists SELECT ?,id FROM contacts WHERE email=?',(name,e))
     return counts
 GO_BASE = 'https://opencode.ai/inference/go'
 GO_MODEL = 'deepseek-v4.1-flash'
@@ -127,7 +148,8 @@ def validate_template(subject,body):
             raise ValueError('Unsupported template variable. Check the variable list.')
 
 
-def compose(payload,config=None):
+def compose(payload,config=None,lists=None):
+    """Write a template. With lists (names and sizes only), also plan the audience and timing."""
     instruction=payload.get('instruction','').strip()
     source={k:payload.get(k,'').strip() for k in CAMPAIGN_FIELDS}
     if not instruction or len(instruction)>2500 or sum(map(len,source.values()))>20000:
@@ -140,13 +162,30 @@ def compose(payload,config=None):
             '. Use {{sender_name}} and {{sender_company}} for signatures. Do not invent names, numbers, '
             'claims, links or relationships. Do not add unsubscribe text, it is appended at delivery. '
             'Use a single-line subject. Never claim you sent, scheduled or saved anything.')
-    result=ai_json(system,dict(instruction=instruction,template=source),config,2500)
+    data=dict(instruction=instruction,template=source)
+    if lists is not None:
+        system+=(' Also plan the campaign by adding these JSON fields: list (exactly one name from available_lists that fits '
+                 'the request, or an empty string for everyone), days (integer, skip contacts emailed within this many days, '
+                 '30 unless asked), office (boolean, send only on weekday working hours, true unless asked), start '
+                 '(local time as YYYY-MM-DDTHH:MM if the request names one, based on now, otherwise an empty string). '
+                 'Put {{personalized_reason}} in the body once as its own paragraph.')
+        data.update(available_lists=lists,now=str(payload.get('now') or '')[:40])
+    result=ai_json(system,data,config,2500)
     draft={}
     for field in ('name','objective','subject','body'):
         value=result.get(field)
         if not isinstance(value,str) or not value.strip():
             raise ValueError('Incomplete suggestion. Try a more specific request.')
         draft[field]=value.strip()
+    if lists is not None:
+        if 'personalized_reason' not in VAR.findall(draft['body']):
+            first,_,rest=draft['body'].partition('\n\n')
+            draft['body']=first+'\n\n{{personalized_reason}}'+('\n\n'+rest if rest else '')
+        name,days,start=result.get('list') or '',result.get('days'),result.get('start') or ''
+        if name and name not in {x['name'] for x in lists}:
+            raise ValueError('The AI chose a list that does not exist. Name the list in your request.')
+        draft.update(list=name,days=days if type(days) is int and 1<=days<=3650 else 30,office=result.get('office') is not False,
+                     start=start if isinstance(start,str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d',start) else '')
     validate_template(draft['subject'],draft['body'])
     return draft
 
@@ -160,42 +199,65 @@ def render(contact,campaign,reason=''):
     if values['opt_out'] not in body: body+='\n\n'+values['opt_out']
     return subject,body
 
-def generate(cid,contact_id,config=None):
+def generate(cid,contact_id,config=None,preview=0):
     with db() as c:
         camp=c.execute('SELECT * FROM campaigns WHERE id=?',(cid,)).fetchone(); contact=c.execute('SELECT * FROM contacts WHERE id=? AND email NOT IN (SELECT email FROM suppression)',(contact_id,)).fetchone()
         if not camp or not contact: raise ValueError('Campaign or eligible contact missing.')
         if c.execute('SELECT 1 FROM messages WHERE campaign_id=? AND contact_id=?',(cid,contact_id)).fetchone(): return {'skipped':True}
     reason=ai_reason(contact,camp,config) if 'personalized_reason' in VAR.findall(camp['subject']+' '+camp['body']) else ''
     subject,body=render(contact,camp,reason)
-    with db() as c: c.execute('INSERT OR IGNORE INTO messages(campaign_id,contact_id,subject,body,status) VALUES(?,?,?,?,?)',(cid,contact_id,subject,body,'review'))
+    with db() as c: c.execute('INSERT OR IGNORE INTO messages(campaign_id,contact_id,subject,body,status,preview) VALUES(?,?,?,?,?,?)',(cid,contact_id,subject,body,'review',preview))
     return {'generated':True}
 
-def send(mid,account=None):
+def send(mid,account=None,limit=None,days=None,link=None,address=''):
+    """Deliver one approved message. days: minimum gap since the last email to this contact (default: only ever one)."""
+    since=time.time()-days*86400 if days else 0
     with LOCK:
         with db() as c:
             m=c.execute('SELECT m.*,t.email,t.permission FROM messages m JOIN contacts t ON t.id=m.contact_id WHERE m.id=?',(mid,)).fetchone()
             if not m or m['status']!='approved': raise ValueError('Only approved messages can be sent.')
             if c.execute('SELECT 1 FROM suppression WHERE email=?',(m['email'],)).fetchone(): raise ValueError('Recipient suppressed.')
-            if c.execute("SELECT 1 FROM messages WHERE contact_id=? AND status IN ('sent','uncertain','sending')",(m['contact_id'],)).fetchone(): raise ValueError('Prior delivery exists; review history before new outreach.')
-            if c.execute('SELECT COUNT(*) FROM messages WHERE sent_at>?',(time.time()-86400,)).fetchone()[0]>=int(os.getenv('DAILY_LIMIT','50')): raise ValueError('Daily limit reached.')
+            if c.execute("SELECT 1 FROM messages WHERE contact_id=? AND (status IN ('uncertain','sending') OR (status='sent' AND sent_at>?))",(m['contact_id'],since)).fetchone(): raise ValueError('Prior delivery exists; review history before new outreach.')
             account=account or delivery.environment()
             if not account:
                 raise ValueError('Connect a sending account first.')
             sender=account['email']
+            used=c.execute('SELECT COUNT(*) FROM messages WHERE sent_at>? AND sender_email=?',(time.time()-86400,sender)).fetchone()[0]
+            if used>=(limit or int(os.getenv('DAILY_LIMIT','50'))): raise ValueError('Daily limit reached for this sender.')
             c.execute("UPDATE messages SET status='sending',sender_email=? WHERE id=?",(sender,mid))
-        msg=EmailMessage(); msg['From']=sender; msg['To']=m['email']; msg['Subject']=m['subject']; msg.set_content(m['body'])
+        msg=EmailMessage(); msg['From']=sender; msg['To']=m['email']; msg['Subject']=m['subject']; body=m['body']
+        if address: body+='\n\n'+address
+        if link:
+            url=link(m['email']); body+='\n\nUnsubscribe: '+url
+            msg['List-Unsubscribe']=f'<{url}>'; msg['List-Unsubscribe-Post']='List-Unsubscribe=One-Click'
+        msg.set_content(body)
+        def settle(status,error):
+            with db() as c:c.execute('UPDATE messages SET status=?,error=? WHERE id=?',(status,error,mid))
+        attempted=accepted=False
         try:
             with delivery.connect(account) as s:
+                attempted=True
                 s.send_message(msg)
-        except Exception:
+                accepted=True
+        except Exception as exc:
+          if not accepted:
+            refused=isinstance(exc,smtplib.SMTPRecipientsRefused) and exc.recipients
+            if refused and all(500<=code<600 for code,_ in exc.recipients.values()):
+                settle('failed','Address refused by the mail server')
+                raise Rejected('The mail server refused this address.') from None
+            if not attempted or isinstance(exc,(smtplib.SMTPRecipientsRefused,smtplib.SMTPResponseException)):
+                settle('approved','')
+                raise SenderError('The mail provider did not accept the email. Nothing was sent. Check the account login and its sending limit.') from None
             with db() as c:c.execute("UPDATE messages SET status='uncertain',error='SMTP attempt failed; verify provider before retry' WHERE id=?",(mid,))
             raise ValueError('SMTP attempt failed; marked uncertain to prevent duplicate delivery.') from None
         with db() as c:c.execute("UPDATE messages SET status='sent',sent_at=? WHERE id=?",(time.time(),mid))
     return {'sent':True}
 
-def state(config=None):
+def state(config=None,light=False):
     with db() as c:
-        data={k:[dict(r) for r in c.execute(q)] for k,q in {'contacts':'SELECT * FROM contacts ORDER BY id','campaigns':'SELECT * FROM campaigns ORDER BY id DESC','messages':'SELECT m.*,t.email,t.company FROM messages m JOIN contacts t ON t.id=m.contact_id ORDER BY m.id DESC','suppression':'SELECT * FROM suppression'}.items()}
+        # Hosted workspaces page through messages separately.
+        columns='m.id,m.campaign_id,m.subject,m.status,m.sender_email,m.sent_at' if light else 'm.*'
+        data={k:[dict(r) for r in c.execute(q)] for k,q in {'contacts':'SELECT * FROM contacts ORDER BY id','campaigns':'SELECT * FROM campaigns ORDER BY id DESC','messages':f'SELECT {columns},t.email,t.company FROM messages m JOIN contacts t ON t.id=m.contact_id ORDER BY m.id DESC'+(' LIMIT 100' if light else ''),'suppression':'SELECT * FROM suppression'}.items()}
     provider,model,key = config or ai_defaults()
     label = 'OpenCode Go' if provider=='opencode-go' else 'DeepSeek'
     data['configured']={'provider':f'{label} · {model}', 'ai':bool(key),
@@ -203,7 +265,7 @@ def state(config=None):
     return data
 
 def action(path,p,config=None):
-    if path=='/api/import': out=import_csv(p['csv'])
+    if path=='/api/import': out=import_csv(p['csv'],p.get('list') or '',p.get('permission') or '')
     elif path=='/api/compose':out=compose(p,config)
     elif path=='/api/campaign':
         vals=[p[k].strip() for k in CAMPAIGN_FIELDS]
@@ -213,6 +275,9 @@ def action(path,p,config=None):
         with db() as c:
             if p.get('id'):
                 cid=int(p['id'])
+                if c.execute("SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() and c.execute("SELECT 1 FROM runs WHERE campaign_id=? AND status='running'",(cid,)).fetchone():
+                    raise ValueError('Pause the campaign before editing it.')
+                c.execute("DELETE FROM messages WHERE campaign_id=? AND preview=1 AND status='review'",(cid,))
                 cur=c.execute('UPDATE campaigns SET name=?,sender_name=?,sender_company=?,objective=?,subject=?,body=? WHERE id=?',(*vals,cid))
                 if not cur.rowcount:
                     raise ValueError('Campaign no longer exists.')

@@ -72,3 +72,16 @@ class Workspace(unittest.TestCase):
         self.assertEqual(self.state()['messages'][0]['subject'],'Hi there')
         ai.return_value['body']='{{bad}}'
         self.assertEqual(self.post('api/compose',instruction='Rewrite').status_code,400)
+
+    @patch('app.ai_json')
+    def test_plan(self,ai):
+        self.post('api/import',csv='email\nlead@example.com\n',permission='opt_in',list='Shops')
+        ai.return_value=dict(self.campaign,body='Hi\n\nBye',list='Shops',days='x',office=True,start='2027-01-04T09:00')
+        plan=self.post('api/compose',instruction='Email shops on Monday',plan=True,now='now').json
+        self.assertEqual((plan['list'],plan['days'],plan['start']),('Shops',30,'2027-01-04T09:00'))
+        self.assertEqual(plan['body'],'Hi\n\n{{personalized_reason}}\n\nBye')
+        self.assertEqual(ai.call_args.args[1]['available_lists'],[{'name':'Shops','size':1}])
+        self.assertNotIn('lead@example.com',str(ai.call_args))
+        self.assertEqual(self.state()['runs'],[])
+        ai.return_value['list']='Invented'
+        self.assertEqual(self.post('api/compose',instruction='x',plan=True).status_code,400)
