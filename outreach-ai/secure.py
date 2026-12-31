@@ -112,8 +112,8 @@ def build():
         g.now = int(time.time())
         g.device = request.user_agent.string[:180]
         g.email = ''
-        if request.endpoint in ('unsubscribe','intake'):
-            return  # signed link, or signed by Upkip, instead of a user session
+        if request.endpoint in ('unsubscribe','intake','website'):
+            return  # signed link, signed by Upkip, or the public form, instead of a user session
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
         if request.endpoint in ('signin','auth','version','static'):
@@ -143,6 +143,8 @@ def build():
             'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
             'Content-Security-Policy':"default-src 'self'; script-src 'nonce-"+g.get('nonce','none')+
             "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+        if request.endpoint == 'website':
+            r.headers['Access-Control-Allow-Origin'] = '*'  # public and without cookies, from any address the site uses
         return r
 
     def page(name):
@@ -219,6 +221,57 @@ def build():
         except ValueError as exc:
             return {'error':'Invalid JSON.' if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)) else str(exc)},422
 
+
+    recent = []  # (time, address) of website requests in the last day
+    recent_lock = threading.Lock()
+
+    def tell_owner(ref, r):
+        """Best effort. The request is already saved, so a mail problem never loses it."""
+        item, person = r['items'][0], r['contact']
+        body = '\n'.join([f"{item['quantity']} x {item['description']}, to {r['destination']['city']}", '',
+                          f"Name: {person['name']}", f"Phone: {person['phone'] or '-'}", f"Email: {person['email'] or '-'}",
+                          f"Details: {r['details'] or '-'}", '', f'{origin}/#requests'])
+        def deliver():
+            for account in smtp_accounts():
+                try:
+                    mail = EmailMessage()
+                    mail['From'], mail['To'], mail['Subject'] = account['email'], owner, f'New website request {ref}'
+                    if person['email']:
+                        mail['Reply-To'] = person['email']
+                    mail.set_content(body)
+                    with delivery.connect(account) as smtp:
+                        smtp.send_message(mail)
+                    return
+                except Exception:
+                    web.logger.warning('New request email failed from one account')
+        threading.Thread(target=deliver,daemon=True).start()
+
+    @web.post('/website/requests')
+    def website():
+        request.max_content_length = 20_000
+        def reply(status, message, **data):
+            if 'application/json' in request.headers.get('Accept',''):
+                return ({'error':message} if status >= 400 else data), status
+            # Browsers without JavaScript land here.
+            return (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                    f'<title>Upkip</title><body style="font:18px/1.5 system-ui;max-width:32em;margin:15vh auto;padding:0 1em">'
+                    f'<h1>{"Please check your answers" if status >= 400 else "We have your request"}</h1><p>{message}</p>'), status
+        form = request.form
+        with recent_lock:
+            recent[:] = [x for x in recent if x[0] > g.now-86400]
+            # Generous: many people in one town can share one mobile address.
+            if len(recent) >= 1000 or sum(t > g.now-3600 and a == request.remote_addr for t,a in recent) >= 40:
+                return reply(429,'Too many requests from this connection. Try again later.')
+        try:
+            ref, details = client_requests.from_website(form)
+        except ValueError as exc:
+            return reply(422,str(exc))
+        if details is not None:
+            with recent_lock:
+                recent.append((g.now,request.remote_addr))
+            if details:
+                tell_owner(ref,details)
+        return reply(201 if details is not None else 200,f'Your reference is {ref}. We will contact you soon.',ref=ref)
 
     @web.get('/login')
     def signin():

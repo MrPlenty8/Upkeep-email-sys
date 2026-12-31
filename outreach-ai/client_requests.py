@@ -1,5 +1,7 @@
 """Client requests received from Upkip. Kept apart from marketing contacts."""
 import json
+import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -79,6 +81,41 @@ def receive(message):
         added = c.execute('INSERT OR IGNORE INTO client_requests(id,ref,received,payload) VALUES(?,?,?,?)',
                           (key, details['ref'], int(time.time()), json.dumps(details))).rowcount
     return {'accepted': True, 'duplicate': not added}, 201 if added else 200
+
+
+def from_website(form):
+    """A request typed into the public website. Returns (reference, details), details being None for a repeat."""
+    email, phone = text(form, 'email', 254).lower(), text(form, 'phone', 40)
+    if email and not app.EMAIL.fullmatch(email):
+        raise ValueError('Check the email address.')
+    if phone and sum(c.isdecimal() for c in phone) < 6:
+        raise ValueError('Check the phone number.')
+    if not email and not phone:
+        raise ValueError('Add a phone number or an email address, so we can reply.')
+    sent = form.get('id', '')
+    key = 'web-' + (sent if re.fullmatch(r'[0-9a-f]{32}', sent) else secrets.token_hex(16))
+    details = {
+        'submitted_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'contact': {'name': text(form, 'name', 200, True), 'company': '', 'email': email, 'phone': phone,
+                    'preferred_channel': 'phone or WhatsApp' if phone else 'email'},
+        # Asking for a quote allows a reply about it, never marketing.
+        'consent': {'email': bool(email), 'sms': False, 'whatsapp': bool(phone), 'marketing': False},
+        'destination': {'city': text(form, 'city', 120, True), 'country': '', 'address': ''},
+        'required_date': '', 'currency': '', 'details': text(form, 'details', 2000),
+        'items': [{'description': text(form, 'item', 200, True), 'quantity': text(form, 'quantity', 30, True),
+                   'unit': '', 'specifications': ''}],
+        'file_count': 0, 'admin_url': '',
+    }
+    # People never see this field. Kept under Closed rather than dropped, in case a browser filled it in.
+    robot = bool(form.get('leave_blank'))
+    with app.db() as c:
+        added = c.execute('INSERT OR IGNORE INTO client_requests(id,received,handling) VALUES(?,?,?)',
+                          (key, int(time.time()), 'closed' if robot else 'new'))
+        if not added.rowcount:
+            return c.execute('SELECT ref FROM client_requests WHERE id=?', (key,)).fetchone()[0], None
+        ref = f'WEB-{added.lastrowid:05d}'
+        c.execute('UPDATE client_requests SET ref=?,payload=? WHERE id=?', (ref, json.dumps({'ref': ref, **details}), key))
+    return ref, {} if robot else details
 
 
 def listing():

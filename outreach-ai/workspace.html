@@ -231,7 +231,9 @@ function connections(){
 function intake(){
  const root=$('intakeRow');if(!root)return;
  root.replaceChildren();
- const last=state.requests[0],r=line(root,'Upkip website',last?'Last request '+stamp(last.received):state.intake.ready?'Key created. Waiting for the first request.':'Create a key so Upkip can send requests here');
+ const web=state.requests.find(r=>!r.admin_url),site=line(root,'Website form',web?'Last request '+stamp(web.received):'Ready. No key needed.');
+ tag(site,web?'Receiving':'Ready','ok');
+ const last=state.requests.find(r=>r.admin_url),r=line(root,'Upkip app',last?'Last request '+stamp(last.received):state.intake.ready?'Key created. Waiting for the first request.':'Create a key so Upkip can send requests here');
  tag(r,last?'Receiving':state.intake.ready?'Ready':'Not connected',last?'ok':'warn');
  if(!state.intake.server)button(r,state.intake.ready?'Replace key':'Connect Upkip',async()=>{
   if(state.intake.ready&&!confirm('Create a new key? Upkip cannot send requests until you give it the new one.'))return;
@@ -319,7 +321,9 @@ function renderRequests(){
    const mail=el(actions,'a','Reply by email','link');
    mail.href='mailto:'+encodeURIComponent(r.contact.email).replace('%40','@')+'?subject='+encodeURIComponent('Your request '+r.ref)
   }
-  const upkip=el(actions,'a','Open in Upkip','link');upkip.href=r.admin_url;upkip.target='_blank';upkip.rel='noopener noreferrer';
+  const outside=(label,href)=>{const a=el(actions,'a',label,'link');a.href=href;a.target='_blank';a.rel='noopener noreferrer'};
+  if(r.consent.whatsapp&&r.contact.phone.startsWith('+'))outside('Reply on WhatsApp','https://wa.me/'+r.contact.phone.replace(/\D/g,''));
+  if(r.admin_url)outside('Open in Upkip',r.admin_url);
   if(writer)for(const [handling,label] of r.handling==='new'?[['contacted','Mark contacted'],['closed','Close']]:r.handling==='contacted'?[['closed','Close']]:[['new','Reopen']])
    button(actions,label,async()=>{await api('request-status',{id:r.id,handling});await refresh();note(r.ref+' is now '+handlingNames[handling].toLowerCase()+'.')})
  }
