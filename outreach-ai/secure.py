@@ -29,7 +29,7 @@ def digest(value):
 
 
 def build():
-    web = Flask(__name__)
+    web = Flask(__name__, static_folder='carbon', static_url_path='/carbon')
     web.wsgi_app = ProxyFix(web.wsgi_app, x_for=1, x_proto=1)
     web.config.update(SECRET_KEY=secrets.token_bytes(32), SESSION_COOKIE_SECURE=True,
                       SESSION_COOKIE_SAMESITE='Lax', SESSION_COOKIE_NAME='__Host-outreach',
@@ -93,7 +93,7 @@ def build():
         g.email = ''
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
-        if request.endpoint in ('signin','auth','version'):
+        if request.endpoint in ('signin','auth','version','static'):
             return
         g.sid = digest(session.get('sid',''))
         with app.db() as c:

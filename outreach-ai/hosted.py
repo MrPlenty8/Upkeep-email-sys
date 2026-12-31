@@ -18,7 +18,7 @@ def create_app():
     if os.getenv("AUTH_MODE") == "secure":
         from secure import build
         return build()
-    web = Flask(__name__)
+    web = Flask(__name__, static_folder='carbon', static_url_path='/carbon')
     web.config['MAX_CONTENT_LENGTH'] = 20_000_000
     local = os.getenv('AUTH_MODE') == 'access-key'
     if local:
@@ -77,6 +77,8 @@ def create_app():
 
     @web.before_request
     def authorize():
+        if request.endpoint=='static':
+            return
         if local:
             if request.endpoint in ('login','logout'):
                 return

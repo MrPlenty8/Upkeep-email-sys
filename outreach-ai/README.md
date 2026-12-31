@@ -102,3 +102,19 @@ Reconcile before resuming access or delivery.
 The old verify_vps.py script only applies to the legacy access-key deployment.
 Test the secure login using python -m unittest check_secure in an isolated
 environment. Do not run test enrollments against production accounts.
+
+## Carbon UI
+
+The app serves the shared styles, icons and fonts locally from carbon/.
+The G10 theme and component styles come from IBM Carbon. The custom
+workspace layout is in carbon/ui.css. The bundled IBM Plex Sans fonts
+and Carbon assets retain their license files in that directory.
+
+To rebuild system.css from carbon.scss, run these commands in outreach-ai.
+
+    npm install --prefix /tmp/outreach-carbon --ignore-scripts @carbon/styles@1.122.0 @carbon/icons@11.94.0 @ibm/plex-sans@2.0.0 sass@1.109.0
+    /tmp/outreach-carbon/node_modules/.bin/sass -I /tmp/outreach-carbon/node_modules --no-source-map --style compressed carbon.scss carbon/system.css
+
+Icons come from @carbon/icons/svg/32 and fonts from
+@ibm/plex-sans/fonts/complete/woff2. No external font or script service
+is needed at runtime.

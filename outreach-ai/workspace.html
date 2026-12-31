@@ -1,47 +1,23 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Outreach AI · Workspace</title>
-<style>
-*{box-sizing:border-box}body{margin:0;color:#192d30;background:#f5f7f7;font:14px/1.5 system-ui,-apple-system,sans-serif;--green:#06695b;--muted:#597074;--line:#dce5e5}button,input,textarea,select{font:inherit;color:inherit}
-aside{position:fixed;inset:0 auto 0 0;width:216px;background:#102c31;color:#d7e5e6;padding:28px 16px;display:flex;flex-direction:column;z-index:1}
-.brand{white-space:nowrap;font-size:19px;font-weight:700;color:white;display:flex;align-items:center;gap:10px;margin:0 8px 44px;letter-spacing:-.7px}
-.brand svg{color:#72e4bf;width:31px;height:31px}.over{font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}
-aside .over{color:#91aeb0;margin:0 12px 10px}aside a,aside button{display:flex;width:100%;align-items:center;gap:12px;text-decoration:none;color:inherit;padding:12px;border-radius:8px;white-space:nowrap;margin-bottom:5px;font-weight:500;background:none}
-aside a:hover,aside button:hover{background:#1a4044}aside a.current{background:#21504f;color:#92f6d6}aside footer{margin-top:auto;border-top:1px solid #335055;padding-top:16px}
-svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex-shrink:0}
-main{margin-left:216px;padding:30px clamp(20px,3.7vw,62px) 80px;max-width:1680px}
-.bar,.line,.row,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.bar{justify-content:space-between}.line{justify-content:space-between;border-bottom:1px solid var(--line);padding:15px 0}.line:last-child{border:none}.grow{flex:1;min-width:140px}
-h1,h2,h3,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:18px;letter-spacing:-.4px}h3{font-size:15px}p,small,.muted{color:var(--muted)}small{font-size:12px}p{margin:6px 0 12px}b,strong,h3,small,code{overflow-wrap:anywhere}
-button,.btn{cursor:pointer;border:none;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;padding:10px 15px;background:var(--green);color:white;text-decoration:none;transition:filter .15s}
-button:hover,.btn:hover{filter:brightness(1.12)}button:disabled{opacity:.48;cursor:default}button.light,.btn.light{color:#294548;background:white;box-shadow:inset 0 0 0 1px #cfdddd}button.link,.link{padding:5px 0;background:none;color:var(--green);text-decoration:none;font-weight:650}button.danger{color:#96392c}button.small{font-size:13px;padding:7px 10px}
-nav button{justify-content:flex-start;background:none;color:inherit}aside button{background:none;justify-content:flex-start;color:inherit}
-header{margin-bottom:24px}header .over{color:var(--green)}.avatar{background:#dbf0e9;color:#15614f;border-radius:30px;padding:7px 13px;text-transform:capitalize;font-size:13px;font-weight:650}
-section{min-width:0}.card,details{padding:21px;background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 4px #0a373405;margin-bottom:16px;min-width:0}
-summary{cursor:pointer;font-weight:650;font-size:16px}.prompt{background:linear-gradient(115deg,#e4f6ef,#eff4fc);border-color:#c7e3dc}.prompt svg{color:#00806d;width:22px;height:22px}.prompt .bar{margin-bottom:12px}.prompt textarea{min-height:72px;resize:vertical}.prompt .tools{margin-top:10px;justify-content:space-between}.prompt select{width:auto;max-width:100%;background:#ffffffba}
-.cols,.metrics,.split{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.split{grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);align-items:start}.metric{display:block;text-align:left;cursor:pointer;color:#243e41;width:100%;font-weight:500;padding:17px}.metric:hover{border-color:#63a499}.metric strong{display:block;font-size:30px;letter-spacing:-1px;margin-top:4px}.metric svg{color:var(--green)}
-label{display:block;font-weight:600;font-size:13px;margin:12px 0}input,textarea,select{background:white;border:1px solid #cbdada;border-radius:8px;padding:10px 12px;max-width:100%;width:100%;font-size:14px;font-weight:400}label input,label select,label textarea{display:block;margin-top:5px}textarea{resize:vertical;line-height:1.6}input:focus,textarea:focus,select:focus{outline:2px solid #419b8e;outline-offset:1px}.tools>*{width:auto;max-width:100%}.tools input[type=search]{flex:1;min-width:130px}
-#accountList h3,#summary h3{margin-top:18px}.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:12px;font-weight:650;border-radius:30px;background:#edf1f4;color:#516570;white-space:nowrap}.tag:before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}.ok{color:#087453;background:#e2f6ed}.warn{color:#985817;background:#fff2d9}.bad{color:#b6352d;background:#ffeaea}
-.scroll{overflow:auto;max-height:550px}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-size:12px;color:var(--muted);background:#f7f9fa;position:sticky;top:0}td{min-width:86px}
-.empty{text-align:center;padding:26px 8px;color:var(--muted)}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;border-radius:8px;background:#f5f8f8}
-.hint{color:#356069;font-size:13px}.block{display:block}#notice{position:sticky;top:10px;z-index:2;border-radius:10px;padding:12px 16px;margin-bottom:14px;box-shadow:0 3px 12px #122f3512;display:flex;align-items:center;gap:12px}#notice span{flex:1}#notice a{color:inherit}#notice button{background:transparent;padding:0;color:inherit;font-size:20px}.tools{margin:12px 0}hr{border:none;border-top:1px solid var(--line);margin:18px 0}.new{border:1px solid #95ceba;background:#f3fcf8;padding:16px;border-radius:12px;margin-bottom:15px}
-[hidden]{display:none!important}
-@media(max-width:1060px){.split{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}}
-@media(max-width:790px){aside{position:static;width:auto;padding:13px 16px;display:block}.brand{margin:0 0 10px}.brand svg{width:25px;height:25px}aside .over{display:none}nav,aside footer{display:flex;overflow:auto}nav{flex-wrap:wrap}nav a{font-size:13px}nav svg{width:15px}aside footer{border:0;padding:0;position:absolute;top:12px;right:14px;font-size:12px}aside a{width:auto;padding:8px;gap:6px;margin:0}aside footer a{padding:6px}main{margin:0;padding:18px 14px 65px}h1{font-size:25px}.card,details{padding:15px}.cols{grid-template-columns:1fr;gap:0}input,select,textarea,label input,label textarea{font-size:16px}.avatar{display:none}.metric{padding:13px}.metric strong{font-size:25px}.metrics{gap:9px}.tools>*{flex-grow:1}.prompt select{width:100%}.brand{font-size:16px}header{margin-bottom:15px}}
-</style>
-<aside><div class="brand"><svg viewBox="0 0 32 32"><path d="M3 13 29 3 19 29l-5-11zM14 18 29 3M9 21l-5 5m9-2-4 4"/></svg>Outreach AI</div>
-<div class="over">Workspace</div><nav id="nav"></nav>
-<footer><a href="/security">Security</a><a href="/logout" id="logout">Sign out</a></footer></aside>
+<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
+<body class="workspace">
+<div class="shell"><button id="menu" class="shell-button" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false"><i class="ico icon-menu"></i></button><a class="product" href="/">Outreach AI</a><span class="context">Workspace</span><span class="spacer"></span><span id="role" class="avatar"></span>
+<a class="aux" href="/security" aria-label="Security"><i class="ico icon-security"></i><span>Security</span></a>
+<a class="aux" href="/login" id="logout" aria-label="Sign out"><i class="ico icon-logout"></i><span>Sign out</span></a></div>
+<aside id="sidebar"><div class="over">Navigation</div><nav id="nav" aria-label="Workspace"></nav></aside>
 <main>
 <header class="bar"><div><div class="over" id="date"></div><h1 id="title">Overview</h1></div>
-<div class="row"><span id="role" class="avatar"></span><button class="light" id="refresh">Refresh</button><button class="write" id="create">+ New campaign</button></div></header>
+<div class="row"><button class="light" id="refresh">Refresh</button><button class="write" id="create">New campaign</button></div></header>
 <div id="notice" role="status" class="ok"><span id="feedback">Loading workspace…</span><a href="/login" id="verify" hidden>Sign in again</a><button id="close" aria-label="Dismiss">×</button></div>
-<section id="overview">
+<section id="overview"><div id="metrics" class="metrics"></div>
 <div class="card prompt write">
-<div class="bar"><h2><svg viewBox="0 0 24 24"><path d="M9 3L7 9l-6 2 6 2 2 7 2-7 6-2-6-2zM18 2v6m-3-3h6m-3 11v6m-3-3h6"/></svg> Ask Outreach AI</h2><small id="aiSummary"></small></div>
+<div class="bar"><h2><i class="ico icon-ai"></i>Ask Outreach AI</h2><small id="aiSummary"></small></div>
 <textarea id="request" aria-label="Describe your campaign" maxlength="2500" placeholder="Write a short introduction for local retailers. Keep it friendly and ask for a 15-minute call."></textarea>
-<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Draft with AI →</button></div>
+<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Draft with AI</button></div>
 <small>Only your request and selected template details go to the provider. Review before saving.</small>
 </div>
-<div id="metrics" class="metrics"></div>
+
 <div class="split"><div>
 <div class="card"><div class="bar"><h2>Campaigns</h2><a class="link" href="#campaigns">Manage →</a></div>
 <div id="recent"></div></div>
@@ -94,18 +70,19 @@ label{display:block;font-weight:600;font-size:13px;margin:12px 0}input,textarea,
 const token='__TOKEN__', $=id=>document.getElementById(id);
 const form=$('campaignForm'),fields=form.elements;
 let state,editing=null,original='',suggestion,previous,stopped=false,running=false,owner=false,writer=false,manager=false;
-const paths={
- overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
- campaigns:'M3 9v6h4l13 5V4L7 9zM7 9v6m-2 0 2 6h3l-2-6',
- contacts:'M4 21v-2a6 5 0 0112 0v2M10 11a4 4 0 100-8 4 4 0 000 8M17 5q6 3 0 6m1 4q4 1 3 6',
- review:'M3 5h18v14H3zM3 6l9 7 9-7',
- connections:'M9 15l6-6M7 11l-3 3a4 4 0 006 6l3-3M11 7l3-3a4 4 0 016 6l-3 3',
- settings:'M12 2l9 4v6q-1 6-9 10-8-4-9-10V6zM8 12h8'};
+const tabs=['overview','campaigns','contacts','review','connections','settings'];
 const titles={overview:'Overview',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
 function icon(id){
- const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(svg.namespaceURI,'path');
- svg.setAttribute('viewBox','0 0 24 24');p.setAttribute('d',paths[id]);svg.append(p);return svg
+ const i=document.createElement('i');i.className='ico icon-'+id;i.setAttribute('aria-hidden','true');return i
 }
+function menu(open){
+ $('sidebar').classList.toggle('open',open);
+ $('menu').setAttribute('aria-expanded',String(open))
+}
+$('menu').onclick=()=>menu(!$('sidebar').classList.contains('open'));
+$('nav').onclick=()=>menu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu(false)});
+document.querySelector('main').addEventListener('click',()=>menu(false));
 function el(parent,type,text,cls){
  const node=document.createElement(type);if(text!=null)node.textContent=text;
  if(cls)node.className=cls;parent.append(node);return node
@@ -141,13 +118,16 @@ function navigate(){
  let id=location.hash.slice(1);
  if(!Object.hasOwn(titles,id)||(id==='connections'&&!owner)||(id==='editor'&&!writer))id='overview';
  for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==id;
- for(const a of $('nav').children)a.classList.toggle('current',a.hash==='#'+(id==='editor'?'campaigns':id));
+ for(const a of $('nav').children){
+  const active=a.hash==='#'+(id==='editor'?'campaigns':id);
+  a.classList.toggle('current',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')
+ }
  $('title').textContent=titles[id];document.title=titles[id]+' · Outreach AI';window.scrollTo(0,0)
 }
 function go(id){location.hash=id;navigate()}
 function mount(){
  owner=!!$('smtpForm');manager=['owner','manager'].includes(state.role);writer=manager||state.role==='staff';
- for(const id of Object.keys(paths)){
+ for(const id of tabs){
   if(id==='connections'&&!owner)continue;
   const a=el($('nav'),'a',titles[id]);a.href='#'+id;a.prepend(icon(id))
  }
@@ -162,7 +142,7 @@ function review(status='',cid=''){$('filter').value=status;$('campaignFilter').v
 function overview(){
  const c=counts(),root=$('metrics');root.replaceChildren();
  for(const [id,name,value,fn] of [['contacts','Contacts',state.contacts.length,()=>go('contacts')],['campaigns','Campaigns',state.campaigns.length,()=>go('campaigns')],['review','Awaiting review',c.review,()=>review('review')],['review','Sent',c.sent,()=>review('sent')]]){
-  const b=button(root,'',fn,'card metric'),row=el(b,'span',name,'bar');row.append(icon(id));el(b,'strong',value)
+  const b=button(root,'',fn,'card metric'),row=el(b,'span',name,'bar');row.append(icon(name==='Sent'?'sent':id));el(b,'strong',value)
  }
  const recent=$('recent'),activity=$('activity'),queue=$('queue');for(const n of [recent,activity,queue])n.replaceChildren();
  for(const camp of state.campaigns.slice(0,4))campaignLine(recent,camp);
@@ -370,7 +350,7 @@ async function refresh(){
 $('search').oninput=$('contactSort').onchange=contacts;
 $('campaignSearch').oninput=$('campaignSort').onchange=campaigns;
 $('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=renderMessages;
-$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI →':'Draft with AI →'};
+$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Draft with AI'};
 $('close').onclick=()=>note();
 $('logout').onclick=async e=>{e.preventDefault();try{await api('../security/logout',{});location.replace('/login')}catch(err){error(err)}};
 bind($('refresh'),refresh);refresh().catch(error)

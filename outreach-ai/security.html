@@ -1,7 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Security · Outreach AI</title>
-<style>body{max-width:940px;margin:auto;padding:24px;background:#edf2f7;color:#14263d;font:16px system-ui}section{background:white;padding:20px;border-radius:14px;margin:16px 0}button,input,select,a{display:inline-block;font:inherit;padding:10px;margin:4px;border:1px solid #ccc;border-radius:7px}button,a{background:#14675c;color:white;cursor:pointer}p,pre{overflow-wrap:anywhere;white-space:pre-wrap}small{color:#476077}#msg{background:#fff3cd;position:sticky;top:0}p{border-bottom:1px solid #edf2f7;padding-bottom:8px}</style>
-<a href="/">Dashboard</a><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button>
-<h1>Security &amp; users</h1><p id="msg" role="alert"></p>
+<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
+<body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
 <section><h2>Sign-in methods</h2>Save recovery codes offline. You need your access key with each code. Creating new codes invalidates previous ones.
 <div><button id="codesBtn">Generate recovery codes</button><button id="addBtn">Add or replace passkey</button><button id="delBtn">Remove passkey</button></div>
 <pre id="secret"></pre><button hidden id="hideBtn">Hide secret</button>
@@ -9,7 +8,7 @@
 <section><h2>Accounts</h2><div id="accounts"></div><form hidden id="invite"><input name="email" type="email" placeholder="Email" required><select name="role"><option>viewer</option><option>staff</option><option>manager</option></select><button>Create invitation key</button></form></section>
 <section><h2>Active sessions</h2><div id="sessions"></div></section>
 <section><h2>Recent activity · UTC</h2><div id="eventsList"></div></section>
-<script>
+</main><script>
 const $=id=>document.getElementById(id),date=t=>new Date(t*1000).toISOString().slice(0,19).replace('T',' ');
 async function api(op,data={}){
  const r=await fetch('/security/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':'__TOKEN__'},body:JSON.stringify(data)});

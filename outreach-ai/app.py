@@ -236,6 +236,19 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self,data,status=200,typ='application/json'):
         raw=json.dumps(data).encode() if typ=='application/json' else data.encode(); self.send_response(status); self.send_header('Content-Type',typ+'; charset=utf-8'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
+        if self.path.startswith('/carbon/'):
+            name=self.path[len('/carbon/'):]
+            types={'.woff2':'font/woff2','.css':'text/css','.svg':'image/svg+xml','.txt':'text/plain'}
+            file=ROOT/'carbon'/name
+            if not re.fullmatch(r'[a-zA-Z0-9_-]+[.][a-z0-9]+',name) or file.suffix not in types or not file.is_file():
+                return self.send_error(404)
+            raw=file.read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type',types[file.suffix])
+            self.send_header('Content-Length',str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if self.path=='/': return self.respond((ROOT/'index.html').read_text().replace('__TOKEN__',TOKEN),typ='text/html')
         if self.headers.get('X-App-Token')!=TOKEN:return self.respond({'error':'Forbidden'},403)
         if self.path=='/api/state':

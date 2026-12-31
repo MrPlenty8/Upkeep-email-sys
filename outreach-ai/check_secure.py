@@ -31,6 +31,15 @@ class Security(unittest.TestCase):
         with self.client.session_transaction(base_url='https://example.com') as sess:
             self.headers['X-App-Token']=sess['csrf']
 
+    def test_ui_assets(self):
+        def get(path):
+            return self.client.get(path,base_url='https://example.com')
+        for name in ('system.css','ui.css','IBMPlexSans-Regular.woff2','ai-generate.svg'):
+            with get('/carbon/'+name) as r:
+                self.assertEqual(r.status_code,200)
+        self.assertEqual(get('/carbon/../secure.py').status_code,404)
+        self.assertEqual(get('/api/state').status_code,401)
+
     def test_owner(self):
         self.assertEqual(self.post('auth/key',email=self.key['email'],key='example').status_code,403)
         self.enroll()
