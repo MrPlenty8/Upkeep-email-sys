@@ -27,7 +27,11 @@ if(pairing){
 async function auth(op,data){
  const res=await fetch('/auth/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
  const j=await res.json();if(!res.ok)throw Error(j.error);
- if(j.next)location.replace(j.next);return j
+ if(j.next){
+   const openAI=new URLSearchParams(location.search).get('next')==='ai';
+   location.replace(openAI && j.next==='/'?'/ai':j.next);
+ }
+ return j
 }
 sign.onsubmit=async e=>{e.preventDefault();try{
  const j=await auth('key',Object.fromEntries(new FormData(sign)));

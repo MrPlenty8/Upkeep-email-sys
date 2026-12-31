@@ -6,14 +6,14 @@
 <select id="aiProvider"><option value="opencode-go">OpenCode Go</option><option value="deepseek">DeepSeek direct</option></select></div>
 <div><label for="aiModel">Model</label><input id="aiModel" readonly></div>
 </div>
-<label for="aiKey">New API key</label>
+<label for="aiKey">API key</label>
 <input id="aiKey" type="password" autocomplete="new-password" maxlength="512" placeholder="Paste your provider’s API key" required>
 <label id="aiConsent"><input id="aiConfirm" type="checkbox" class="check"> My OpenCode Go plan permits email personalization.</label>
 <p class="muted">Testing uses one fictional lead and may incur a charge. No email is sent. After activation, templates with <code>{{personalized_reason}}</code> share company, role, notes, sender company and campaign objective with this provider.</p>
 <button type="submit" id="aiTest" class="secondary">Test connection</button>
 <button type="button" id="aiSave" disabled>Save &amp; activate</button>
 <p role="status" id="aiStatus"></p>
-<a href="/login" hidden id="aiLogin">Sign in again</a>
+<a href="/login?next=ai" hidden id="aiLogin">Sign in again</a>
 </form><hr>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
@@ -35,7 +35,10 @@ document.addEventListener('DOMContentLoaded',()=>{
    try{
      const r=await fetch('/api/ai/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(body)});
      const result=await r.json();
-     if(r.status===428)$('aiLogin').hidden=false;
+     if(r.status===428){
+       $('aiLogin').hidden=false;
+       throw Error('For your security, sign in again and repeat the test.');
+     }
      if(!r.ok)throw Error(result.error||'Request failed.');
      if(op==='test'){
        ticket=result.ticket;

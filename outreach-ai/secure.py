@@ -97,6 +97,8 @@ def build():
             row = c.execute("""SELECT s.*,u.role,u.active FROM sessions s JOIN users u USING(email)
                 WHERE id=? AND started>? AND seen>?""",(g.sid,g.now-28800,g.now-900)).fetchone()
             if not allowed(row):
+                if request.path == '/ai':
+                    return redirect('/login?next=ai')
                 if request.path in ('/','/security'):
                     return redirect('/login')
                 abort(401)
@@ -265,6 +267,13 @@ def build():
     pending = {}
     pending_lock = threading.Lock()
 
+    @web.get('/api/ai/status')
+    def ai_status():
+        require_owner()
+        provider,model,key=active_ai()
+        return {'active':bool(key),'model':model,
+                'provider':'OpenCode Go' if provider=='opencode-go' else 'DeepSeek'}
+
     @web.post('/api/ai/<operation>')
     def ai_settings(operation):
         require_owner()
@@ -312,12 +321,22 @@ def build():
             log(c,'AI provider activated '+provider)
         return {'active':True}
 
+    def ai_panel():
+        return (app.ROOT/'ai-panel.html').read_text().replace('<script>',f'<script nonce="{g.nonce}">')
+
+    @web.get('/ai')
+    def ai_page():
+        require_owner()
+        if not g.fresh:
+            return redirect('/login?next=ai')
+        return page('ai.html').replace('<!--OWNER_AI-->',ai_panel())
+
     @web.get('/')
     def dashboard():
         html = page('index.html').replace('</header>', '<a style="color:white" href="/security">Security &amp; users</a></header>')
         if g.role=='owner' and g.email==owner:
-            panel=(app.ROOT/'ai-panel.html').read_text().replace('<script>',f'<script nonce="{g.nonce}">')
-            html=html.replace('<!--OWNER_AI-->',panel)
+            html=html.replace('<!--OWNER_AI-->',ai_panel())
+            html=html.replace('</nav>', '<a class="ai-tab" href="/ai">AI Integration</a></nav>')
         if g.role=='viewer':
             html=html.replace('</style>','section button{display:none}</style>')
         return html.replace('const j=await r.json();',"""if(r.status===401)location.replace('/login');
