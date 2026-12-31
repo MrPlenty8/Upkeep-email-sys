@@ -19,6 +19,7 @@ def create_app():
         from secure import build
         web = build()
         web.autopilot.start()
+        web.finder.start()
         return web
     web = Flask(__name__, static_folder='carbon', static_url_path='/carbon')
     web.config['MAX_CONTENT_LENGTH'] = 20_000_000

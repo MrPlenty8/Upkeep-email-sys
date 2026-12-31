@@ -15,7 +15,9 @@ log = logging.getLogger('autopilot')
 ELIGIBLE = """FROM contacts t WHERE t.email NOT IN (SELECT email FROM suppression)
   AND (?='' OR t.id IN (SELECT contact_id FROM lists WHERE name=?))
   AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.contact_id=t.id AND (m.campaign_id=?
-    OR m.status IN ('uncertain','sending') OR (m.status='sent' AND m.sent_at>?)))"""
+    OR m.status IN ('uncertain','sending') OR (m.status='sent' AND m.sent_at>?)))
+  AND (t.permission<>'public_business' OR (EXISTS (SELECT 1 FROM campaigns WHERE id=? AND intro=1)
+    AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.contact_id=t.id AND m.status='sent')))"""
 
 
 def init():
@@ -28,10 +30,11 @@ def init():
 
 
 class Engine:
-    def __init__(self, ai, senders, mark, link, default_limit, notify=lambda *a: None):
+    def __init__(self, ai, senders, mark, link, default_limit, notify=lambda *a: None, agree=None):
         self.ai, self.senders, self.mark, self.link = ai, senders, mark, link
         self.default_limit = default_limit
         self.notify = notify
+        self.agree = agree
         self.attempts, self.draft_errors, self.send_errors, self.refused = {}, {}, {}, {}
         self.draft_lock = threading.Lock()
         init()
@@ -48,7 +51,7 @@ class Engine:
                                    (email, time.time()-86400)).fetchone())
 
     def eligible(self, cid, name, days, limit=None):
-        args = (name, name, cid, time.time()-days*86400)
+        args = (name, name, cid, time.time()-days*86400, cid)
         with app.db() as c:
             if limit is None:
                 return c.execute('SELECT COUNT(*) '+ELIGIBLE, args).fetchone()[0]
@@ -216,11 +219,14 @@ class Engine:
                 c.execute("""UPDATE messages SET status='skipped',error='Recently contacted by another campaign'
                     WHERE campaign_id=? AND status='approved' AND contact_id IN (SELECT contact_id FROM messages
                     WHERE status IN ('uncertain','sending') OR (status='sent' AND sent_at>?))""", (cid, time.time()-r['days']*86400))
+                c.execute("""UPDATE messages SET status='skipped',error='Already introduced once' WHERE campaign_id=? AND status='approved'
+                    AND contact_id IN (SELECT t.id FROM contacts t JOIN messages m ON m.contact_id=t.id
+                    WHERE t.permission='public_business' AND m.status='sent')""", (cid,))
                 row = c.execute("SELECT id FROM messages WHERE campaign_id=? AND status='approved' ORDER BY id LIMIT 1", (cid,)).fetchone()
             if not row:
                 continue
             try:
-                app.send(row[0], account, limit=limit, days=r['days'], link=self.link, address=r['address'])
+                app.send(row[0], account, limit=limit, days=r['days'], link=self.link, address=r['address'], agree=self.agree)
                 self.send_errors.pop(cid, None)
                 self.refused.pop(cid, None)
             except app.Rejected:

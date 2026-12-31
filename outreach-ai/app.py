@@ -30,6 +30,10 @@ def init():
             c.execute("ALTER TABLE messages ADD COLUMN sender_email TEXT")
         if 'preview' not in {r[1] for r in c.execute("PRAGMA table_info(messages)")}:
             c.execute("ALTER TABLE messages ADD COLUMN preview INTEGER DEFAULT 0")
+        # public_business contacts were found online. They may get one introduction, nothing else, until they say yes.
+        for table,column,kind in (('contacts','source','TEXT'),('contacts','category','TEXT'),('contacts','agreed','INTEGER'),('campaigns','intro','INTEGER DEFAULT 0')):
+            if column not in {r[1] for r in c.execute(f'PRAGMA table_info({table})')}:
+                c.execute(f'ALTER TABLE {table} ADD COLUMN {column} {kind}')
         c.executescript('''CREATE TABLE IF NOT EXISTS lists(name TEXT,contact_id INTEGER,PRIMARY KEY(name,contact_id));
             CREATE INDEX IF NOT EXISTS message_contact ON messages(contact_id);
             CREATE INDEX IF NOT EXISTS message_status ON messages(campaign_id,status);
@@ -60,6 +64,7 @@ def import_csv(raw,name='',default=''):
                 counts['skipped']+=1; continue
             vals=[(row.get(k) or '').strip()[:1000] for k in ('first_name','company','role','notes')]
             cur=c.execute('INSERT OR IGNORE INTO contacts(email,first_name,company,role,notes,permission) VALUES(?,?,?,?,?,?)',(e,*vals,permission)); counts['added' if cur.rowcount else 'skipped']+=1
+            c.execute("UPDATE contacts SET permission=? WHERE email=? AND permission='public_business'",(permission,e))
             if name: c.execute('INSERT OR IGNORE INTO lists SELECT ?,id FROM contacts WHERE email=?',(name,e))
     return counts
 GO_BASE = 'https://opencode.ai/inference/go'
@@ -148,7 +153,7 @@ def validate_template(subject,body):
             raise ValueError('Unsupported template variable. Check the variable list.')
 
 
-def compose(payload,config=None,lists=None):
+def compose(payload,config=None,lists=None,intro=False):
     """Write a template. With lists (names and sizes only), also plan the audience and timing."""
     instruction=payload.get('instruction','').strip()
     source={k:payload.get(k,'').strip() for k in CAMPAIGN_FIELDS}
@@ -169,6 +174,10 @@ def compose(payload,config=None,lists=None):
                  '30 unless asked), office (boolean, send only on weekday working hours, true unless asked), start '
                  '(local time as YYYY-MM-DDTHH:MM if the request names one, based on now, otherwise an empty string). '
                  'Put {{personalized_reason}} in the body once as its own paragraph.')
+        if intro:
+            system+=(' These businesses never asked to hear from the sender. Write a short, polite one-time introduction: who the sender is '
+                     'and why it may be relevant to them. No offers, prices, discounts, urgency or claims of a relationship. '
+                     'Do not ask for permission or a reply, the app adds that question with a link.')
         data.update(available_lists=lists,now=str(payload.get('now') or '')[:40])
     result=ai_json(system,data,config,2500)
     draft={}
@@ -191,11 +200,12 @@ def compose(payload,config=None,lists=None):
 
 
 def render(contact,campaign,reason=''):
-    values={k:contact[k] or '' for k in ('first_name','company','role','notes')}; values.update({k:campaign[k] for k in ('sender_name','sender_company','objective')}); values['first_name']=values['first_name'] or 'there'; values['personalized_reason']=reason; values['opt_out']='If you prefer not to receive further messages, please reply with unsubscribe.'
+    values={k:contact[k] or '' for k in ('first_name','company','role','notes')}; values.update({k:campaign[k] for k in ('sender_name','sender_company','objective')}); found=contact['permission']=='public_business'; values['first_name']=values['first_name'] or (contact['company']+' team' if found and contact['company'] else 'there'); values['personalized_reason']=reason; values['opt_out']='If you prefer not to receive further messages, please reply with unsubscribe.'
     def fill(s):
         return VAR.sub(lambda m:values[m[1]],s)
     subject=fill(campaign['subject']); body=fill(campaign['body']);
     if '\n' in subject or '\r' in subject or not subject.strip() or len(subject)>200 or not body.strip(): raise ValueError('Invalid rendered email.')
+    if found: body+='\n\nWe found this address on your public website ('+(contact['source'] or 'your website')+'). This is a one-time introduction. If you would like to hear more from us, please say yes with the link below. Otherwise we will not email you again.'
     if values['opt_out'] not in body: body+='\n\n'+values['opt_out']
     return subject,body
 
@@ -203,20 +213,25 @@ def generate(cid,contact_id,config=None,preview=0):
     with db() as c:
         camp=c.execute('SELECT * FROM campaigns WHERE id=?',(cid,)).fetchone(); contact=c.execute('SELECT * FROM contacts WHERE id=? AND email NOT IN (SELECT email FROM suppression)',(contact_id,)).fetchone()
         if not camp or not contact: raise ValueError('Campaign or eligible contact missing.')
+        if contact['permission']=='public_business' and not camp['intro']: raise ValueError('This business was found online and can only receive an introduction.')
         if c.execute('SELECT 1 FROM messages WHERE campaign_id=? AND contact_id=?',(cid,contact_id)).fetchone(): return {'skipped':True}
     reason=ai_reason(contact,camp,config) if 'personalized_reason' in VAR.findall(camp['subject']+' '+camp['body']) else ''
     subject,body=render(contact,camp,reason)
     with db() as c: c.execute('INSERT OR IGNORE INTO messages(campaign_id,contact_id,subject,body,status,preview) VALUES(?,?,?,?,?,?)',(cid,contact_id,subject,body,'review',preview))
     return {'generated':True}
 
-def send(mid,account=None,limit=None,days=None,link=None,address=''):
+def send(mid,account=None,limit=None,days=None,link=None,address='',agree=None):
     """Deliver one approved message. days: minimum gap since the last email to this contact (default: only ever one)."""
     since=time.time()-days*86400 if days else 0
     with LOCK:
         with db() as c:
-            m=c.execute('SELECT m.*,t.email,t.permission FROM messages m JOIN contacts t ON t.id=m.contact_id WHERE m.id=?',(mid,)).fetchone()
+            m=c.execute('SELECT m.*,t.email,t.permission,c.intro FROM messages m JOIN contacts t ON t.id=m.contact_id LEFT JOIN campaigns c ON c.id=m.campaign_id WHERE m.id=?',(mid,)).fetchone()
             if not m or m['status']!='approved': raise ValueError('Only approved messages can be sent.')
             if c.execute('SELECT 1 FROM suppression WHERE email=?',(m['email'],)).fetchone(): raise ValueError('Recipient suppressed.')
+            found=m['permission']=='public_business'
+            if found:
+                if not m['intro']: raise ValueError('This business was found online and can only receive an introduction.')
+                since=0
             if c.execute("SELECT 1 FROM messages WHERE contact_id=? AND (status IN ('uncertain','sending') OR (status='sent' AND sent_at>?))",(m['contact_id'],since)).fetchone(): raise ValueError('Prior delivery exists; review history before new outreach.')
             account=account or delivery.environment()
             if not account:
@@ -226,6 +241,7 @@ def send(mid,account=None,limit=None,days=None,link=None,address=''):
             if used>=(limit or int(os.getenv('DAILY_LIMIT','50'))): raise ValueError('Daily limit reached for this sender.')
             c.execute("UPDATE messages SET status='sending',sender_email=? WHERE id=?",(sender,mid))
         msg=EmailMessage(); msg['From']=sender; msg['To']=m['email']; msg['Subject']=m['subject']; body=m['body']
+        if found and agree: body+='\n\nYes, you may email me: '+agree(m['email'])
         if address: body+='\n\n'+address
         if link:
             url=link(m['email']); body+='\n\nUnsubscribe: '+url
@@ -282,7 +298,7 @@ def action(path,p,config=None):
                 if not cur.rowcount:
                     raise ValueError('Campaign no longer exists.')
             else:
-                cid=c.execute('INSERT INTO campaigns(name,sender_name,sender_company,objective,subject,body) VALUES(?,?,?,?,?,?)',vals).lastrowid
+                cid=c.execute('INSERT INTO campaigns(name,sender_name,sender_company,objective,subject,body,intro) VALUES(?,?,?,?,?,?,?)',(*vals,int(p.get('intro') is True))).lastrowid
             out={'id':cid}
     elif path=='/api/generate':out=generate(int(p['campaign_id']),int(p['contact_id']),config)
     elif path=='/api/approve':

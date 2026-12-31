@@ -17,8 +17,8 @@
 <div class="card prompt write">
 <div class="bar"><h2><i class="ico icon-ai"></i>Ask Outreach AI</h2><small id="aiSummary"></small></div>
 <textarea id="request" aria-label="Describe your campaign" maxlength="2500" placeholder="Write a short introduction for local retailers. Keep it friendly and ask for a 15-minute call."></textarea>
-<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Build campaign with AI</button></div>
-<small>AI writes the email, picks the list and timing, and prepares previews. Nothing is sent until you launch. Your request, template and list names go to the AI provider.</small>
+<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Ask AI</button></div>
+<small>Ask it to find businesses, write a campaign, or pause one. Nothing is sent until you launch. Your request, template and list names go to the AI provider.</small>
 </div>
 
 <div class="split"><div>
@@ -29,6 +29,12 @@
 <div class="card"><div class="bar"><h2>Connections</h2><a class="link" href="#connections" id="manage">Manage →</a></div><div id="summary"></div></div>
 <div class="card"><h2>Needs attention</h2><div id="queue"></div></div>
 </div></div>
+</section>
+<section id="chat" hidden>
+<div id="chatLog" class="chat" role="log" aria-live="polite" aria-label="Conversation"></div>
+<form id="chatForm" class="card prompt"><label for="chatText">Tell me what to do</label>
+<textarea id="chatText" rows="2" maxlength="2300" required placeholder="Find all the gold businesses around Sandton, South Africa and introduce us"></textarea>
+<div class="tools"><small>Shared with your team. Your messages, list names and the text of websites it visits go to the AI provider.</small><button id="chatSend">Send</button></div></form>
 </section>
 <section id="requests" hidden>
 <div class="card"><div class="tools"><input type="search" id="requestSearch" placeholder="Search name, email, reference or item" aria-label="Search requests"><select id="requestFilter" aria-label="Request status"><option value="">All statuses</option><option value="new">New</option><option value="contacted">Contacted</option><option value="closed">Closed</option></select></div>
@@ -86,8 +92,8 @@
 const token='__TOKEN__', $=id=>document.getElementById(id);
 const form=$('campaignForm'),fields=form.elements;
 let state,editing=null,original='',suggestion,previous,stopped=false,running=false,owner=false,writer=false,manager=false;
-const tabs=['overview','requests','campaigns','contacts','review','connections','settings'];
-const titles={overview:'Overview',requests:'Requests',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
+const tabs=['overview','chat','requests','campaigns','contacts','review','connections','settings'];
+const titles={overview:'Overview',chat:'AI chat',requests:'Requests',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
 function icon(id){
  const i=document.createElement('i');i.className='ico icon-'+id;i.setAttribute('aria-hidden','true');return i
 }
@@ -138,6 +144,7 @@ function navigate(){
   const active=a.hash==='#'+(id==='editor'?'campaigns':id);
   a.classList.toggle('current',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')
  }
+ if(id==='chat')loadChat().catch(error);
  $('title').textContent=titles[id];document.title=titles[id]+' · Outreach AI';window.scrollTo(0,0)
 }
 function go(id){location.hash=id;navigate()}
@@ -242,6 +249,11 @@ function intake(){
   note('Key created. Copy the two lines into Upkip.')
  })
 }
+function setupSearch(){
+ const root=$('searchRow');root.replaceChildren();
+ const r=line(root,'DeepSeek web search',state.search?'Uses your DeepSeek key. No extra account needed':'Connect a DeepSeek key above to search the whole web. Until then only a small free map is searched');
+ tag(r,state.search?'Ready':'Not connected',state.search?'ok':'warn')
+}
 function setupMail(){
  bind($('intakeHide'),()=>{$('intakeLines').value='';$('intakeNew').hidden=true});
  bind($('intakeCopy'),async()=>{try{await navigator.clipboard.writeText($('intakeLines').value);note('Copied.')}catch{$('intakeLines').select();note('Copy the highlighted lines.')}});
@@ -331,11 +343,11 @@ function renderRequests(){
 function matches(id,...values){return values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())}
 function contacts(){
  const root=$('contactRows');root.replaceChildren();const field=$('contactSort').value;
- const list=state.contacts.filter(c=>matches('search',c.email,c.company,c.first_name,c.role)).sort((a,b)=>field==='id'?b.id-a.id:String(a[field]).localeCompare(String(b[field])));
+ const list=state.contacts.filter(c=>matches('search',c.email,c.company,c.first_name,c.role,c.category)).sort((a,b)=>field==='id'?b.id-a.id:String(a[field]).localeCompare(String(b[field])));
  const blocked=new Set(state.suppression.map(x=>x.email));let index=0;
  function more(){
   for(const c of list.slice(index,index+200)){
-   const r=el(root,'tr');for(const value of [c.first_name||'—',c.email,c.company||'—',blocked.has(c.email)?'Suppressed':c.permission])el(r,'td',value)
+   const r=el(root,'tr');for(const value of [c.first_name||'—',c.email,c.company||'—',blocked.has(c.email)?'Suppressed':c.permission==='public_business'?'Found online · '+(c.category||'')+' · introduction only':c.permission==='opt_in'?(c.agreed?'Said yes '+stamp(c.agreed):'Opted in'):'Existing relationship'])el(r,'td',value)
   }
   index=Math.min(index+200,list.length);$('found').textContent=index+' of '+list.length+' contacts ';
   if(index<list.length)button($('found'),'Show more',more,'link')
@@ -403,23 +415,57 @@ async function eligibility(){
 $('audience').onchange=$('days').onchange=()=>{$('launch').disabled=true;$('samples').replaceChildren();eligibility().catch(error)};
 let plan=null;
 function localTime(){const d=new Date();return d.toLocaleDateString('en-US',{weekday:'long'})+' '+new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
-async function build(instruction){
- note('AI is planning and writing your campaign…');
- let result;
- try{result=await api('compose',{...blank,instruction,plan:true,now:localTime()})}catch(err){await refresh();throw err}
- if(!edit(null)){note('Request cancelled.');return}
- fill(result);plan=result;$('request').value='';
+async function adopt(option){
+ if(!edit(null))return;
+ fill(option);plan=option;
  if(!fields.namedItem('sender_name').value||!fields.namedItem('sender_company').value){
-  note('Your campaign is written. Add your sender name and company, then save. Previews follow automatically.');
+  note('Template chosen. Add your sender name and company once, then save. Previews follow automatically.');
   fields.namedItem('sender_name').focus();return
  }
  await save(null)
 }
+let chatTimer,chatSeen='';
+async function loadChat(){
+ clearTimeout(chatTimer);
+ const j=await api('chat'),root=$('chatLog'),key=JSON.stringify(j);
+ if(key!==chatSeen){
+  const last=j.messages.at(-1)?.id,moved=root.dataset.last!==String(last);
+  chatSeen=key;root.replaceChildren();
+  if(!j.messages.length)empty(root,'Try: “Find all the gold businesses around Sandton, South Africa and introduce us”.');
+  for(const m of j.messages){
+   const box=el(root,'div',null,'said '+(m.author==='ai'?'ai':'me'));
+   el(box,'small',(m.author==='ai'?'AI':m.author)+' · '+stamp(m.ts));el(box,'div',m.content,'words');
+   if(m.card?.type==='search')searchCard(box,j.searches.find(s=>s.id===m.card.id));
+   if(m.card?.type==='templates')for(const o of m.card.options){
+    const c=el(box,'div',null,'option');el(c,'h3',o.subject);el(c,'small',(o.intro?'One-time introduction · ':'')+'To '+(o.list||'everyone'));el(c,'pre',o.body);
+    button(c,'Use this template',()=>adopt(o),'small')
+   }
+  }
+  if(moved){root.dataset.last=last;root.lastChild?.scrollIntoView({block:'nearest'})}
+ }
+ if(j.searches.some(s=>s.status==='running')&&!$('chat').hidden)chatTimer=setTimeout(()=>loadChat().catch(()=>{}),4000)
+}
+function searchCard(box,s){
+ if(!s)return;
+ const c=el(box,'div',null,'option'),r=line(c,s.name,s.status==='running'?(s.total?(s.total-s.left)+' of '+s.total+' websites read · ':'Searching · ')+s.found+' found':s.found+' found'+(s.note?' · '+s.note:''));
+ tag(r,{running:'Searching',done:'Finished',stopped:'Stopped'}[s.status],s.status==='running'?'ok':'');
+ if(s.found)button(r,'Show them',async()=>{
+  const {leads}=await api('leads?search='+s.id),d=el(c,'div');
+  for(const l of leads){const n=line(d,l.company+(l.first_name?' · '+l.first_name:''),l.email+' · '+l.category),a=el(n,'a','Source','link');a.href=l.source;a.target='_blank';a.rel='noopener noreferrer'}
+ });
+ el(c,'small','Map data © OpenStreetMap contributors')
+}
+async function ask(text){
+ const field=$('chatText');go('chat');field.value=text;$('chatSend').disabled=true;note('Thinking…');
+ try{await api('chat',{text,now:localTime()});field.value='';note();await loadChat();await refresh()}finally{$('chatSend').disabled=false}
+}
+$('chatForm').onsubmit=e=>{e.preventDefault();const t=$('chatText').value.trim();if(t)ask(t).catch(error)};
+$('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('chatSend').disabled)$('chatForm').requestSubmit()}};
 async function suggest(home){
  if(!state.configured.ai)throw Error('Connect an AI provider in Connections first.');
  const instruction=$(home?'request':'instruction').value.trim();if(!instruction)throw Error('Describe your request first.');
  const camp=state.campaigns.find(c=>c.id===Number($('target').value));
- if(home&&!camp)return build(instruction);
+ if(home&&!camp){$('request').value='';return ask(instruction)}
  const source=home?(camp||blank):values();
  const data=Object.fromEntries(Object.keys(blank).map(k=>[k,source[k]]));
  note('Writing your template…');
@@ -445,7 +491,7 @@ async function save(id){
  if(!form.reportValidity())return;
  if(!$('proposal').hidden)throw Error('Use or discard the AI suggestion before saving.');
  if(running)throw Error('Stop the current batch before editing the campaign.');
- const planned=plan,data=values(),j=await api('campaign',{...data,id});original='';await refresh();
+ const planned=plan,data=values(),j=await api('campaign',{...data,id,intro:!!planned?.intro});original='';await refresh();
  edit(state.campaigns.find(c=>c.id===j.id));
  if(planned){
   $('audience').value=planned.list;$('days').value=planned.days;$('office').checked=planned.office;$('startAt').value=planned.start;
@@ -493,7 +539,7 @@ async function refresh(){
   const select=$(id),value=select.value;select.replaceChildren();for(const [v,l] of items)option(select,v,l);
   if(!first&&items.some(i=>i[0]===value))select.value=value
  }
- $('quickAccess').hidden=state.has_passkey;connections();intake();overview();renderRequests();campaigns();contacts();await renderMessages();
+ $('quickAccess').hidden=state.has_passkey;connections();intake();if(owner)setupSearch();overview();renderRequests();campaigns();contacts();await renderMessages();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }
@@ -515,7 +561,7 @@ setInterval(async()=>{
  if(document.hidden||!state?.runs.some(r=>r.status==='running'))return;
  try{Object.assign(state,await api('progress'));overview();campaigns()}catch{}
 },10000);
-$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Build campaign with AI'};
+$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Ask AI'};
 $('close').onclick=()=>note();
 $('logout').onclick=async e=>{e.preventDefault();try{await api('../security/logout',{});location.replace('/login')}catch(err){error(err)}};
 bind($('quickKey'),async()=>{

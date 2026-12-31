@@ -56,7 +56,7 @@ pre:empty{display:none}
 .shell-button{display:none}
 .ico{display:inline-block;width:18px;height:18px;vertical-align:middle;flex-shrink:0;background:currentColor;mask:var(--glyph) center/contain no-repeat}
 .icon-menu{--glyph:url(menu.svg)}.icon-security{--glyph:url(security.svg)}.icon-logout{--glyph:url(logout.svg)}
-.icon-overview{--glyph:url(dashboard.svg)}.icon-campaigns{--glyph:url(bullhorn.svg)}.icon-contacts{--glyph:url(user--multiple.svg)}.icon-requests{--glyph:url(email.svg)}
+.icon-overview{--glyph:url(dashboard.svg)}.icon-campaigns{--glyph:url(bullhorn.svg)}.icon-contacts{--glyph:url(user--multiple.svg)}.icon-requests{--glyph:url(email.svg)}.icon-chat{--glyph:url(ai-generate.svg)}
 .icon-review{--glyph:url(email.svg)}.icon-settings{--glyph:url(subtract--alt.svg)}.icon-connections{--glyph:url(connect.svg)}
 .icon-approved{--glyph:url(checkmark--outline.svg)}.icon-sent{--glyph:url(send.svg)}
 .icon-ai{--glyph:url(ai-generate.svg);width:24px;height:24px;color:#111;margin-right:8px}
@@ -68,7 +68,7 @@ aside a{min-height:40px;display:flex;gap:12px;align-items:center;padding:8px 20p
 aside a:hover{background:#e8e8e8;text-decoration:none;color:#161616}
 aside a.current{background:#161616;color:white}
 aside a.current i{color:white}
-aside a[href="#connections"],aside a[href="#settings"]:nth-child(6){border-top:1px solid var(--line);margin-top:16px}
+aside a[href="#connections"],aside a[href="#settings"]:nth-child(7){border-top:1px solid var(--line);margin-top:16px}
 .workspace main{margin-left:212px;padding:76px clamp(24px,3vw,48px) 64px;max-width:1680px}
 .bar,.line,.row,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .bar,.line{justify-content:space-between}
@@ -240,3 +240,13 @@ body label{color:#333;font-size:13px}
   header.bar{margin-bottom:14px;padding-bottom:12px}
   .metrics{margin-bottom:14px}
 }
+
+/* Conversation */
+.chat{display:flex;flex-direction:column;gap:12px;margin-bottom:18px}
+.said{border:1px solid #b5b5b5;padding:12px 16px;max-width:min(820px,100%)}
+.said.me{align-self:flex-end;background:#f2f2f2}
+.said .words{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+.option{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.option pre{margin:8px 0}
+#chatForm .tools{justify-content:space-between}
+#chatForm .tools small{flex:1;min-width:200px}

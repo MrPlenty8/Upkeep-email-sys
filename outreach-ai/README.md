@@ -144,6 +144,25 @@ Run exactly one app process per database, otherwise campaigns run twice.
 Sessions last 12 hours, or 4 hours without activity. Each person can register
 several devices. A new invitation to an existing member adds a device.
 
+## AI chat and finding businesses
+
+In AI chat, ask for example "Find all the gold businesses around Sandton, South
+Africa and introduce us". The AI plans the search, the app reads each business's
+own website, and the AI sorts what it found into categories. Every address is
+taken from a page the business published and its source is kept. The AI then
+offers three templates. Choosing one opens previews, and Launch starts sending.
+
+The web is searched with DeepSeek's Search API, using the same DeepSeek key and
+balance as the AI. With OpenCode Go as the AI provider, set `DEEPSEEK_API_KEY` as
+well. Without a DeepSeek key only OpenStreetMap is searched, which lists few websites. Each search reads up
+to 60 websites and uses one AI call for each site that shows an address.
+Sites that refuse visits in robots.txt are skipped.
+
+Found businesses are marked public_business. The app allows them exactly one
+email, from an introduction campaign, with a link to say yes. Those who agree
+move to the "Said yes" list and can receive normal campaigns. Laws differ and
+may require consent before any marketing. Take legal advice for your market.
+
 ## Client requests from Upkip
 
 Upkip sends each request made on its website to POST /intake/requests. The

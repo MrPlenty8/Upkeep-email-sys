@@ -24,6 +24,7 @@ from cryptography.fernet import Fernet
 import app
 import autopilot
 import client_requests
+import leads
 import delivery
 
 IDLE = 4*3600      # Sign out after this long without activity.
@@ -112,7 +113,7 @@ def build():
         g.now = int(time.time())
         g.device = request.user_agent.string[:180]
         g.email = ''
-        if request.endpoint in ('unsubscribe','intake','website'):
+        if request.endpoint in ('unsubscribe','agree','intake','website'):
             return  # signed link, signed by Upkip, or the public form, instead of a user session
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
@@ -134,7 +135,7 @@ def build():
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
                 abort(403)
-            if request.endpoint not in ('progress','request_feed'):  # Polling is not activity.
+            if request.endpoint not in ('progress','request_feed','chat_feed'):  # Polling is not activity.
                 c.execute('UPDATE sessions SET seen=? WHERE id=?',(g.now,g.sid))
 
     @web.after_request
@@ -510,24 +511,51 @@ def build():
         return {'ok':True}
 
     # Signed opt-out links work without an account.
-    def signature(email):
-        return hmac.new(os.environ['FACTOR_KEY'].encode(),b'unsubscribe:'+email.encode(),hashlib.sha256).hexdigest()[:32]
+    def signature(email,purpose='unsubscribe'):
+        return hmac.new(os.environ['FACTOR_KEY'].encode(),purpose.encode()+b':'+email.encode(),hashlib.sha256).hexdigest()[:32]
 
-    def opt_out_link(email):
-        return origin+'/u/'+base64.urlsafe_b64encode(email.encode()).decode().rstrip('=')+'.'+signature(email)
+    def signed_token(email,purpose='unsubscribe'):
+        return base64.urlsafe_b64encode(email.encode()).decode().rstrip('=')+'.'+signature(email,purpose)
 
-    @web.route('/u/<token>',methods=['GET','POST'])
-    def unsubscribe(token):
+    def read_token(token,purpose):
         try:
             name,sig=token.split('.')
             email=base64.urlsafe_b64decode(name+'='*(-len(name)%4)).decode()
         except ValueError:
             abort(404)
-        if not hmac.compare_digest(sig.encode(),signature(email).encode()):
+        if not hmac.compare_digest(sig.encode(),signature(email,purpose).encode()):
             abort(404)
-        shell='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Unsubscribe</title><link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
+        return email
+
+    def opt_out_link(email):
+        return origin+'/u/'+signed_token(email)
+
+    def agree_link(email):
+        return origin+'/y/'+signed_token(email,'agree')
+
+    public_page='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Email preferences</title><link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
 <body class="signin"><form method="post">%s</form></html>'''
+
+    @web.route('/y/<token>',methods=['GET','POST'])
+    def agree(token):
+        email=read_token(token,'agree')
+        if request.method=='GET':  # Mail scanners open links, so agreeing takes a click.
+            return public_page % '<h1>Hear from us</h1><p>Agree to receive marketing emails from us at this address. You can unsubscribe at any time.</p><button>Yes, email me</button>'
+        with app.db() as c:
+            row=c.execute('SELECT id,permission FROM contacts WHERE email=?',(email,)).fetchone()
+            if not row:
+                abort(404)
+            c.execute('DELETE FROM suppression WHERE email=?',(email,))
+            c.execute("UPDATE contacts SET permission='opt_in',agreed=? WHERE id=?",(g.now,row['id']))
+            c.execute("INSERT OR IGNORE INTO lists VALUES('Said yes',?)",(row['id'],))
+            log(c,'Agreed to marketing',email)
+        return public_page % '<h1>Thank you</h1><p>We will be in touch.</p>'
+
+    @web.route('/u/<token>',methods=['GET','POST'])
+    def unsubscribe(token):
+        email=read_token(token,'unsubscribe')
+        shell=public_page
         if request.method=='GET':  # Mail scanners open links, so opting out takes a click.
             return shell % '<h1>Unsubscribe</h1><p>Stop all further emails to this address.</p><button>Unsubscribe</button>'
         app.action('/api/suppress',{'email':email})
@@ -551,7 +579,108 @@ def build():
                     web.logger.warning('Campaign notice not sent from one account')
         threading.Thread(target=deliver,daemon=True).start()
 
-    engine=web.autopilot=autopilot.Engine(active_ai,smtp_accounts,mark,opt_out_link,int(os.getenv('DAILY_LIMIT','50')),notify)
+    engine=web.autopilot=autopilot.Engine(active_ai,smtp_accounts,mark,opt_out_link,int(os.getenv('DAILY_LIMIT','50')),notify,agree_link)
+
+    def search_key():
+        provider,_,key=active_ai()
+        return key if provider=='deepseek' else os.getenv('DEEPSEEK_API_KEY','')
+
+    def known_lists():
+        with app.db() as c:
+            return [dict(r) for r in c.execute('''SELECT l.name,COUNT(*) AS size,SUM(t.permission='public_business') AS online
+                FROM lists l JOIN contacts t ON t.id=l.contact_id GROUP BY l.name ORDER BY l.name''')]
+
+    STYLES=('Short and direct, under 80 words.','Warm and conversational, under 120 words.','Professional and more detailed, under 170 words.')
+
+    def suggest(goal,name='',now=''):
+        lists=known_lists()
+        chosen=[x for x in lists if x['name']==name]
+        options=[]
+        for style in STYLES:
+            offered=[dict(name=x['name'],size=x['size']) for x in chosen or lists]
+            intro=bool(chosen and chosen[0]['online'])
+            draft=app.compose(dict(instruction=(goal[:2300]+'\nStyle: '+style),now=now),active_ai(),offered,intro)
+            if chosen:
+                draft['list']=name
+            draft['intro']=any(x['online'] for x in lists if x['name']==draft['list'])
+            options.append(draft)
+        return options
+
+    finder=web.finder=leads.Finder(active_ai,search_key,suggest)
+
+    @web.get('/api/chat')
+    def chat_feed():
+        with app.db() as c:
+            rows=[dict(r) for r in c.execute('SELECT * FROM (SELECT * FROM chat ORDER BY id DESC LIMIT 60) ORDER BY id')]
+        for r in rows:
+            r['card']=json.loads(r['card']) if r['card'] else None
+        return {'messages':rows,'searches':finder.listing()},200,{'X-Background':'1'}
+
+    @web.get('/api/leads')
+    def lead_list():
+        with app.db() as c:
+            return {'leads':[dict(r) for r in c.execute('''SELECT t.company,t.first_name,t.email,t.category,t.source FROM leads l
+                JOIN contacts t ON t.id=l.contact_id WHERE l.search_id=? ORDER BY t.category,t.company''',(request.args.get('search',0,int),))]}
+
+    CHAT='''You run Outreach, an email marketing app, for its owners. Decide what the latest message asks for and return only JSON
+{"reply":"short plain answer","action":"none or one action name","args":{}}. Actions:
+find_businesses {"what":"kind of business","place":"area and country","queries":["4 to 6 varied web searches that surface the businesses' own websites and contact pages"],"words":["lowercase words found in such business names or types"],"categories":["2 to 6 useful categories for sorting them"]}: use when asked to find, scrape, look up or email a kind of business in a place. Templates follow by themselves.
+write_templates {"list":"exact list name or empty for everyone"}: use when asked to email or campaign to people already in lists. Offers three templates.
+pause_campaign {"campaign_id":1}
+resume_campaign {"campaign_id":1}
+stop_search {"search_id":1}
+block_address {"email":"address"}: never email this address again.
+Only state facts given in app_state. You cannot send by yourself: the person picks a template and selects Launch. Never claim something is sent, found or finished unless app_state says so. Never write email addresses you were not given. If a place or business type is missing, ask, with action none. Businesses found online get one introduction that asks permission; those who agree appear in the list "Said yes" and can then receive offers.'''
+
+    @web.post('/api/chat')
+    def chat():
+        require_owner()
+        body=request.get_json()
+        text=body.get('text') if isinstance(body,dict) else None
+        if not isinstance(text,str) or not 1<=len(text.strip())<=2300:
+            return {'error':'Write a message of up to 2,300 characters.'},400
+        text,now=text.strip(),str(body.get('now') or '')[:40]
+        with app.db() as c:
+            history=[dict(role='assistant' if r['author']=='ai' else 'user',text=r['content'][:1000]) for r in c.execute('SELECT * FROM (SELECT * FROM chat ORDER BY id DESC LIMIT 10) ORDER BY id')]
+            names={r['id']:r['name'] for r in c.execute('SELECT id,name FROM campaigns')}
+        leads.say(g.email,text)
+        done=engine.progress()
+        facts=dict(now=now,lists=known_lists()[:60],searches=finder.listing()[:5],sending_accounts=len(smtp_accounts()),web_search_connected=bool(search_key()),
+                   campaigns=[dict(id=r['campaign_id'],name=names.get(r['campaign_id']),status=r['status'],problem=r['error'],still_to_write=r['remaining'],
+                                   counts=done['counts'].get(r['campaign_id'],{})) for r in done['runs'][-15:]])
+        card=None
+        try:
+            answer=app.ai_json(CHAT,dict(app_state=facts,conversation=history,latest_message=text),active_ai(),900)
+            reply,op,args=answer.get('reply'),answer.get('action'),answer.get('args')
+            reply=reply.strip() if isinstance(reply,str) else ''
+            args=args if isinstance(args,dict) else {}
+            if op=='find_businesses':
+                card=dict(type='search',id=finder.create(args,text))
+            elif op=='write_templates':
+                name=args.get('list') or ''
+                if name and name not in {x['name'] for x in known_lists()}:
+                    raise ValueError('I could not find that list. Tell me its exact name.')
+                card=dict(type='templates',options=suggest(text,name,now))
+            elif op=='pause_campaign':
+                engine.pause(int(args['campaign_id']))
+            elif op=='resume_campaign':
+                engine.resume(int(args['campaign_id']))
+            elif op=='stop_search':
+                finder.stop(int(args['search_id']))
+            elif op=='block_address':
+                target=str(args.get('email','')).strip().lower()
+                if target not in text.lower():
+                    raise ValueError('Type the exact address to block.')
+                app.action('/api/suppress',{'email':target})
+            if op and op!='none':
+                with app.db() as c:
+                    log(c,'Chat '+str(op)[:30])
+            leads.say('ai',reply or 'Done.',card)
+        except ValueError as exc:
+            leads.say('ai',str(exc) if not isinstance(exc,(json.JSONDecodeError,UnicodeError)) else 'I could not do that. Try saying it another way.')
+        except (KeyError,TypeError):
+            leads.say('ai','I could not do that. Try saying it another way.')
+        return {'ok':True}
 
     @web.get('/api/progress')
     def progress():
@@ -725,6 +854,7 @@ def build():
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
         data['requests']=client_requests.listing()
+        data['search']=bool(search_key())
         data['intake']={'ready':len(intake_secret())>=32,'server':bool(os.getenv('INTAKE_SECRET'))}
         data['mailboxes']=[]
         for account in smtp_accounts():
@@ -750,7 +880,7 @@ def build():
                 account=account_for(payload.get('email'))
                 with app.db() as c:
                     row=c.execute('SELECT r.address,r.days FROM messages m JOIN runs r USING(campaign_id) WHERE m.id=?',(int(payload['id']),)).fetchone()
-                result=app.send(int(payload['id']),account,limit=engine.limit(account['email']),link=opt_out_link,
+                result=app.send(int(payload['id']),account,limit=engine.limit(account['email']),link=opt_out_link,agree=agree_link,
                                 address=row['address'] if row else '',days=row['days'] if row else None)
                 mark(account['email'],True)
             elif op=='request-status':
