@@ -1,0 +1,377 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outreach AI · Workspace</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#192d30;background:#f5f7f7;font:14px/1.5 system-ui,-apple-system,sans-serif;--green:#06695b;--muted:#597074;--line:#dce5e5}button,input,textarea,select{font:inherit;color:inherit}
+aside{position:fixed;inset:0 auto 0 0;width:216px;background:#102c31;color:#d7e5e6;padding:28px 16px;display:flex;flex-direction:column;z-index:1}
+.brand{white-space:nowrap;font-size:19px;font-weight:700;color:white;display:flex;align-items:center;gap:10px;margin:0 8px 44px;letter-spacing:-.7px}
+.brand svg{color:#72e4bf;width:31px;height:31px}.over{font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}
+aside .over{color:#91aeb0;margin:0 12px 10px}aside a,aside button{display:flex;width:100%;align-items:center;gap:12px;text-decoration:none;color:inherit;padding:12px;border-radius:8px;white-space:nowrap;margin-bottom:5px;font-weight:500;background:none}
+aside a:hover,aside button:hover{background:#1a4044}aside a.current{background:#21504f;color:#92f6d6}aside footer{margin-top:auto;border-top:1px solid #335055;padding-top:16px}
+svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex-shrink:0}
+main{margin-left:216px;padding:30px clamp(20px,3.7vw,62px) 80px;max-width:1680px}
+.bar,.line,.row,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.bar{justify-content:space-between}.line{justify-content:space-between;border-bottom:1px solid var(--line);padding:15px 0}.line:last-child{border:none}.grow{flex:1;min-width:140px}
+h1,h2,h3,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:18px;letter-spacing:-.4px}h3{font-size:15px}p,small,.muted{color:var(--muted)}small{font-size:12px}p{margin:6px 0 12px}b,strong,h3,small,code{overflow-wrap:anywhere}
+button,.btn{cursor:pointer;border:none;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;padding:10px 15px;background:var(--green);color:white;text-decoration:none;transition:filter .15s}
+button:hover,.btn:hover{filter:brightness(1.12)}button:disabled{opacity:.48;cursor:default}button.light,.btn.light{color:#294548;background:white;box-shadow:inset 0 0 0 1px #cfdddd}button.link,.link{padding:5px 0;background:none;color:var(--green);text-decoration:none;font-weight:650}button.danger{color:#96392c}button.small{font-size:13px;padding:7px 10px}
+nav button{justify-content:flex-start;background:none;color:inherit}aside button{background:none;justify-content:flex-start;color:inherit}
+header{margin-bottom:24px}header .over{color:var(--green)}.avatar{background:#dbf0e9;color:#15614f;border-radius:30px;padding:7px 13px;text-transform:capitalize;font-size:13px;font-weight:650}
+section{min-width:0}.card,details{padding:21px;background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 4px #0a373405;margin-bottom:16px;min-width:0}
+summary{cursor:pointer;font-weight:650;font-size:16px}.prompt{background:linear-gradient(115deg,#e4f6ef,#eff4fc);border-color:#c7e3dc}.prompt svg{color:#00806d;width:22px;height:22px}.prompt .bar{margin-bottom:12px}.prompt textarea{min-height:72px;resize:vertical}.prompt .tools{margin-top:10px;justify-content:space-between}.prompt select{width:auto;max-width:100%;background:#ffffffba}
+.cols,.metrics,.split{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.split{grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);align-items:start}.metric{display:block;text-align:left;cursor:pointer;color:#243e41;width:100%;font-weight:500;padding:17px}.metric:hover{border-color:#63a499}.metric strong{display:block;font-size:30px;letter-spacing:-1px;margin-top:4px}.metric svg{color:var(--green)}
+label{display:block;font-weight:600;font-size:13px;margin:12px 0}input,textarea,select{background:white;border:1px solid #cbdada;border-radius:8px;padding:10px 12px;max-width:100%;width:100%;font-size:14px;font-weight:400}label input,label select,label textarea{display:block;margin-top:5px}textarea{resize:vertical;line-height:1.6}input:focus,textarea:focus,select:focus{outline:2px solid #419b8e;outline-offset:1px}.tools>*{width:auto;max-width:100%}.tools input[type=search]{flex:1;min-width:130px}
+#accountList h3,#summary h3{margin-top:18px}.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:12px;font-weight:650;border-radius:30px;background:#edf1f4;color:#516570;white-space:nowrap}.tag:before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}.ok{color:#087453;background:#e2f6ed}.warn{color:#985817;background:#fff2d9}.bad{color:#b6352d;background:#ffeaea}
+.scroll{overflow:auto;max-height:550px}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-size:12px;color:var(--muted);background:#f7f9fa;position:sticky;top:0}td{min-width:86px}
+.empty{text-align:center;padding:26px 8px;color:var(--muted)}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:16px;border-radius:8px;background:#f5f8f8}
+.hint{color:#356069;font-size:13px}.block{display:block}#notice{position:sticky;top:10px;z-index:2;border-radius:10px;padding:12px 16px;margin-bottom:14px;box-shadow:0 3px 12px #122f3512;display:flex;align-items:center;gap:12px}#notice span{flex:1}#notice a{color:inherit}#notice button{background:transparent;padding:0;color:inherit;font-size:20px}.tools{margin:12px 0}hr{border:none;border-top:1px solid var(--line);margin:18px 0}.new{border:1px solid #95ceba;background:#f3fcf8;padding:16px;border-radius:12px;margin-bottom:15px}
+[hidden]{display:none!important}
+@media(max-width:1060px){.split{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}}
+@media(max-width:790px){aside{position:static;width:auto;padding:13px 16px;display:block}.brand{margin:0 0 10px}.brand svg{width:25px;height:25px}aside .over{display:none}nav,aside footer{display:flex;overflow:auto}nav{flex-wrap:wrap}nav a{font-size:13px}nav svg{width:15px}aside footer{border:0;padding:0;position:absolute;top:12px;right:14px;font-size:12px}aside a{width:auto;padding:8px;gap:6px;margin:0}aside footer a{padding:6px}main{margin:0;padding:18px 14px 65px}h1{font-size:25px}.card,details{padding:15px}.cols{grid-template-columns:1fr;gap:0}input,select,textarea,label input,label textarea{font-size:16px}.avatar{display:none}.metric{padding:13px}.metric strong{font-size:25px}.metrics{gap:9px}.tools>*{flex-grow:1}.prompt select{width:100%}.brand{font-size:16px}header{margin-bottom:15px}}
+</style>
+<aside><div class="brand"><svg viewBox="0 0 32 32"><path d="M3 13 29 3 19 29l-5-11zM14 18 29 3M9 21l-5 5m9-2-4 4"/></svg>Outreach AI</div>
+<div class="over">Workspace</div><nav id="nav"></nav>
+<footer><a href="/security">Security</a><a href="/logout" id="logout">Sign out</a></footer></aside>
+<main>
+<header class="bar"><div><div class="over" id="date"></div><h1 id="title">Overview</h1></div>
+<div class="row"><span id="role" class="avatar"></span><button class="light" id="refresh">Refresh</button><button class="write" id="create">+ New campaign</button></div></header>
+<div id="notice" role="status" class="ok"><span id="feedback">Loading workspace…</span><a href="/login" id="verify" hidden>Sign in again</a><button id="close" aria-label="Dismiss">×</button></div>
+<section id="overview">
+<div class="card prompt write">
+<div class="bar"><h2><svg viewBox="0 0 24 24"><path d="M9 3L7 9l-6 2 6 2 2 7 2-7 6-2-6-2zM18 2v6m-3-3h6m-3 11v6m-3-3h6"/></svg> Ask Outreach AI</h2><small id="aiSummary"></small></div>
+<textarea id="request" aria-label="Describe your campaign" maxlength="2500" placeholder="Write a short introduction for local retailers. Keep it friendly and ask for a 15-minute call."></textarea>
+<div class="tools"><select id="target" aria-label="Template to change"></select><button id="ask">Draft with AI →</button></div>
+<small>Only your request and selected template details go to the provider. Review before saving.</small>
+</div>
+<div id="metrics" class="metrics"></div>
+<div class="split"><div>
+<div class="card"><div class="bar"><h2>Campaigns</h2><a class="link" href="#campaigns">Manage →</a></div>
+<div id="recent"></div></div>
+<div class="card"><h2>Delivery activity</h2><div id="activity"></div></div>
+</div><div>
+<div class="card"><div class="bar"><h2>Connections</h2><a class="link" href="#connections" id="manage">Manage →</a></div><div id="summary"></div></div>
+<div class="card"><h2>Needs attention</h2><div id="queue"></div></div>
+</div></div>
+</section>
+<section id="campaigns" hidden>
+<div class="card"><div class="tools"><input type="search" id="campaignSearch" placeholder="Find a campaign" aria-label="Search campaigns"><select id="campaignSort" aria-label="Campaign order"><option value="new">Newest first</option><option value="name">Name A–Z</option><option value="review">Most awaiting review</option></select></div><div id="campaignRows"></div></div>
+</section>
+<section id="editor" hidden>
+<div class="card">
+<div class="bar"><h2 id="editorTitle">Campaign details</h2><button id="duplicate" class="light">Save as new</button></div>
+<form id="campaignForm">
+<div class="cols"><label>Campaign name<input name="name" required></label><label>Objective<input name="objective" required></label>
+<label>Sender name<input name="sender_name" required></label><label>Sender company<input name="sender_company" required></label></div>
+<div class="card prompt"><h3>Revise with AI</h3><label>What should change?<textarea rows="2" id="instruction" maxlength="2500" placeholder="Make the subject more specific and shorten the message to 90 words."></textarea></label>
+<button type="button" id="rewrite">Suggest changes</button><p class="hint">Uses the current form and instructions. No recipient records are included.</p></div>
+<div class="new" hidden id="proposal"><h3>Suggested template</h3><p id="suggestedName"></p><strong id="suggestedSubject"></strong><pre id="suggestedBody"></pre>
+<button type="button" id="apply">Use suggestion</button> <button type="button" id="discard" class="light">Discard</button></div>
+<label>Subject<input name="subject" maxlength="200" required></label>
+<label>Email template<textarea name="body" rows="9" required maxlength="16000"></textarea></label>
+<p class="hint">Insert a field at the cursor. An opt-out line is added automatically.</p><div class="tools" id="variables"></div>
+<p>Saving applies to future drafts only. Existing drafts and approvals stay unchanged.</p>
+<button id="save">Save campaign</button> <button type="button" id="undo" class="light" hidden>Undo AI edit</button>
+</form></div>
+<div class="card" id="batch" hidden><h2>Prepare personalized drafts</h2>
+<p id="eligible"></p><label>Maximum drafts<input type="number" id="limit" value="20" min="1" max="1000"></label>
+<button id="generate">Generate for review</button> <button id="stop" class="light" disabled>Stop after current draft</button>
+<p id="progress"></p></div>
+</section>
+<section id="contacts" hidden><div class="card">
+<div class="write"><h2>Import contacts</h2><p>Upload a CSV with email, first_name, company, role, notes and permission. Use opt_in or existing_relationship for authorized recipients.</p>
+<div class="tools"><input id="file" type="file" accept=".csv,text/csv"><button id="import">Import CSV</button></div><hr></div>
+<div class="tools"><input type="search" id="search" placeholder="Search email, company or name" aria-label="Search contacts"><select id="contactSort" aria-label="Contact order"><option value="name">Name A–Z</option><option value="company">Company A–Z</option><option value="email">Email A–Z</option><option value="id">Newest first</option></select></div>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Permission</th></tr></thead><tbody id="contactRows"></tbody></table></div><p id="found"></p></div></section>
+<section id="review" hidden>
+<div class="card"><div class="tools"><input type="search" id="messageSearch" placeholder="Search recipient or subject" aria-label="Search messages"><select id="campaignFilter" aria-label="Campaign"></select>
+<select id="filter" aria-label="Message status"><option value="">All statuses</option><option value="review">Awaiting review</option><option value="approved">Approved</option><option value="sent">Sent</option><option value="uncertain">Uncertain</option><option value="sending">Sending</option><option value="suppressed">Suppressed</option></select></div>
+<p>Check facts before approving. Sending requires separate confirmation for each recipient.</p></div>
+<div id="messages"></div></section>
+<section id="connections" hidden><div class="card"><!--OWNER--></div></section>
+<section id="settings" hidden><div class="card"><h2>Suppression list</h2><p>Block a recipient across all campaigns. Existing review and approved drafts for this address will be suppressed.</p>
+<div class="tools" id="blockTools"><input type="email" id="suppressEmail" placeholder="Email address" aria-label="Suppress email"><button id="suppress">Block address</button></div>
+<div id="suppression"></div></div></section>
+</main>
+<script>
+const token='__TOKEN__', $=id=>document.getElementById(id);
+const form=$('campaignForm'),fields=form.elements;
+let state,editing=null,original='',suggestion,previous,stopped=false,running=false,owner=false,writer=false,manager=false;
+const paths={
+ overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ campaigns:'M3 9v6h4l13 5V4L7 9zM7 9v6m-2 0 2 6h3l-2-6',
+ contacts:'M4 21v-2a6 5 0 0112 0v2M10 11a4 4 0 100-8 4 4 0 000 8M17 5q6 3 0 6m1 4q4 1 3 6',
+ review:'M3 5h18v14H3zM3 6l9 7 9-7',
+ connections:'M9 15l6-6M7 11l-3 3a4 4 0 006 6l3-3M11 7l3-3a4 4 0 016 6l-3 3',
+ settings:'M12 2l9 4v6q-1 6-9 10-8-4-9-10V6zM8 12h8'};
+const titles={overview:'Overview',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
+function icon(id){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(svg.namespaceURI,'path');
+ svg.setAttribute('viewBox','0 0 24 24');p.setAttribute('d',paths[id]);svg.append(p);return svg
+}
+function el(parent,type,text,cls){
+ const node=document.createElement(type);if(text!=null)node.textContent=text;
+ if(cls)node.className=cls;parent.append(node);return node
+}
+function option(select,value,label){select.add(new Option(label,value))}
+function note(text='',kind='ok',login=false){$('notice').hidden=!text;$('feedback').textContent=text;$('notice').className=kind;$('verify').hidden=!login}
+function error(e){
+ $('verify').href=location.hash==='#connections'?'/login?next=connections':'/login';
+ note(e.message,'bad',e.code===428)
+}
+function bind(node,fn){
+ node.onclick=async event=>{event.preventDefault();node.disabled=true;note();
+ try{await fn()}catch(e){error(e)}finally{node.disabled=false}}
+}
+function button(parent,label,fn,cls='light small'){
+ const b=el(parent,'button',label,cls);b.type='button';bind(b,fn);return b
+}
+function line(root,title,description){
+ const r=el(root,'div',null,'line'),box=el(r,'div',null,'grow');el(box,'b',title,'block');
+ if(description)el(box,'small',description);return r
+}
+function tag(root,text,kind=''){el(root,'span',text,'tag '+kind)}
+function empty(root,text){el(root,'div',text,'empty')}
+function stamp(t){return new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+async function api(path,data){
+ const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-App-Token':token},body:JSON.stringify(data)});
+ if(r.status===401)location.replace('/login');
+ const result=await r.json().catch(()=>({error:'Request failed. Refresh and try again.'}));
+ if(!r.ok)throw Object.assign(new Error(result.error||'Request failed.'),{code:r.status});
+ return result
+}
+function navigate(){
+ let id=location.hash.slice(1);
+ if(!Object.hasOwn(titles,id)||(id==='connections'&&!owner)||(id==='editor'&&!writer))id='overview';
+ for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==id;
+ for(const a of $('nav').children)a.classList.toggle('current',a.hash==='#'+(id==='editor'?'campaigns':id));
+ $('title').textContent=titles[id];document.title=titles[id]+' · Outreach AI';window.scrollTo(0,0)
+}
+function go(id){location.hash=id;navigate()}
+function mount(){
+ owner=!!$('smtpForm');manager=['owner','manager'].includes(state.role);writer=manager||state.role==='staff';
+ for(const id of Object.keys(paths)){
+  if(id==='connections'&&!owner)continue;
+  const a=el($('nav'),'a',titles[id]);a.href='#'+id;a.prepend(icon(id))
+ }
+ $('role').textContent=state.role;$('date').textContent=new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'});
+ for(const n of document.querySelectorAll('.write'))n.hidden=!writer;
+ $('blockTools').hidden=!manager;$('manage').hidden=!owner;
+ if(owner)setupMail();
+ window.onhashchange=navigate;navigate()
+}
+function counts(id){return state.messages.filter(m=>!id||m.campaign_id===id).reduce((a,m)=>{a[m.status]=(a[m.status]||0)+1;return a},{review:0,approved:0,sent:0,uncertain:0})}
+function review(status='',cid=''){$('filter').value=status;$('campaignFilter').value=cid;$('messageSearch').value='';renderMessages();go('review')}
+function overview(){
+ const c=counts(),root=$('metrics');root.replaceChildren();
+ for(const [id,name,value,fn] of [['contacts','Contacts',state.contacts.length,()=>go('contacts')],['campaigns','Campaigns',state.campaigns.length,()=>go('campaigns')],['review','Awaiting review',c.review,()=>review('review')],['review','Sent',c.sent,()=>review('sent')]]){
+  const b=button(root,'',fn,'card metric'),row=el(b,'span',name,'bar');row.append(icon(id));el(b,'strong',value)
+ }
+ const recent=$('recent'),activity=$('activity'),queue=$('queue');for(const n of [recent,activity,queue])n.replaceChildren();
+ for(const camp of state.campaigns.slice(0,4))campaignLine(recent,camp);
+ if(!recent.children.length){empty(recent,'Start with a request above or create a campaign.')}
+ const day=state.messages.filter(m=>m.sent_at>Date.now()/1000-86400).length;
+ line(activity,day+' / '+state.limit+' accepted in 24 hours','One delivery per contact across campaigns');
+ const sent=state.messages.filter(m=>m.status==='sent').sort((a,b)=>b.sent_at-a.sent_at).slice(0,4);
+ for(const m of sent)line(activity,m.email,(m.sender_email||'Previous sender')+' · '+stamp(m.sent_at));
+ for(const [n,status,title] of [[c.uncertain,'uncertain','Check with provider'],[c.review,'review','Review drafts'],[c.approved,'approved','Ready to send']]){
+  if(n)button(line(queue,title),String(n)+' →',()=>review(status))
+ }
+ if(owner&&(!state.configured.ai||!state.mailboxes.length||state.configured.check?.ok===0||state.mailboxes.some(b=>b.check?.ok===0)))
+  button(line(queue,'Check connections'),'Manage',()=>go('connections'));
+ if(!state.contacts.length&&writer)button(line(queue,'Add contacts'),'Import',()=>go('contacts'));
+ if(!queue.children.length)empty(queue,'You’re up to date.')
+}
+function status(row,check){
+ if(!check){tag(row,'Not tested');return}
+ tag(row,check.ok?'Verified':'Check failed',check.ok?'ok':'bad');
+ el(row.firstChild,'small','Last check · '+stamp(check.checked),'block');
+ if(check.detail)el(row.firstChild,'small',check.detail,'block')
+}
+async function recheck(path,data){
+ note('Checking connection…');
+ try{await api(path,data);note('Connection verified.')}finally{await refresh()}
+}
+function connections(){
+ const cfg=state.configured,boxes=state.mailboxes;
+ $('aiSummary').textContent=cfg.ai?cfg.provider:'AI not connected';
+ $('ask').disabled=!cfg.ai;$('rewrite').disabled=!cfg.ai;
+ if(!cfg.ai&&owner){
+   $('aiSummary').replaceChildren();el($('aiSummary'),'a','Connect AI →','link').href='/ai'
+ }
+ for(const root of [$('summary'),$('accountList')].filter(Boolean)){
+  const full=root.id==='accountList';root.replaceChildren();
+  const ai=line(root,cfg.ai?cfg.vendor:'AI provider',cfg.ai?cfg.model:'Connect to write and personalize templates');
+  if(cfg.ai)status(ai,cfg.check);else tag(ai,'Not connected','warn');
+  if(owner&&!cfg.ai)el(ai,'a','Connect AI','link').href='/ai';
+  if(full&&cfg.ai)button(ai,'Test AI',async()=>{if(confirm('Use one fictional lead to check the active model? This may use credits.'))await recheck('connection-check',{})});
+  el(root,'h3','SMTP · '+boxes.length+' sending '+(boxes.length===1?'account':'accounts'));
+  if(!boxes.length){
+   const r=line(root,'No email connected','Required for delivery');
+   if(owner)button(r,'Connect SMTP',()=>{go('connections');$('newAccount').open=true;$('mailProvider').focus()})
+  }
+  for(const box of boxes){
+   const r=line(root,box.email,full?box.provider+' · '+box.host+' · '+box.port:box.provider);
+   status(r,box.check);
+   if(full){
+    button(r,'Check login',()=>recheck('mail/check',{email:box.email}));
+    if(box.provider!=='Server')button(r,'Disconnect',async()=>{
+      if(!confirm('Remove '+box.email+' from Outreach?'))return;
+      await api('mail/remove',{email:box.email});await refresh();note('Sender disconnected.')
+    },'small light danger')
+   }
+  }
+ }
+}
+function setupMail(){
+ const sel=$('mailProvider'),f=$('smtpForm');
+ option(sel,'','Select a provider');sel.required=true;for(const name of Object.keys(state.services))option(sel,name,name);
+ sel.onchange=()=>{
+  f.elements.password.value='';
+  if(!sel.value){$('server').textContent='Choose the company that hosts your email.';return}
+  const [host,port]=state.services[sel.value];
+  $('server').textContent=host+' · '+port+' · '+(port===465?'TLS':'STARTTLS')
+ };
+ sel.onchange();
+ f.onsubmit=async e=>{e.preventDefault();const submit=f.querySelector('button');submit.disabled=true;
+ try{note('Checking SMTP login…');await api('mail/connect',Object.fromEntries(new FormData(f)));f.reset();sel.onchange();$('newAccount').open=false;await refresh();note('Sender connected. No message sent.')}
+ catch(err){error(err)}finally{f.elements.password.value='';submit.disabled=false}}
+}
+function campaignLine(root,camp){
+ const c=counts(camp.id),r=line(root,camp.name,c.review+' to review · '+c.approved+' approved · '+c.sent+' sent');
+ if(writer)button(r,'Edit',()=>edit(camp));button(r,'Messages',()=>review('',camp.id),'link')
+}
+function campaigns(){
+ const root=$('campaignRows');root.replaceChildren();
+ const list=state.campaigns.filter(c=>matches('campaignSearch',c.name,c.subject,c.objective)),order=$('campaignSort').value;
+ if(order==='name')list.sort((a,b)=>a.name.localeCompare(b.name));
+ if(order==='review')list.sort((a,b)=>counts(b.id).review-counts(a.id).review);
+ for(const camp of list)campaignLine(root,camp);
+ if(!list.length)empty(root,'No matching campaigns.')
+}
+function matches(id,...values){return values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())}
+function contacts(){
+ const root=$('contactRows');root.replaceChildren();const field=$('contactSort').value;
+ const list=state.contacts.filter(c=>matches('search',c.email,c.company,c.first_name,c.role)).sort((a,b)=>field==='id'?b.id-a.id:String(a[field]).localeCompare(String(b[field])));
+ const blocked=new Set(state.suppression.map(x=>x.email));let index=0;
+ function more(){
+  for(const c of list.slice(index,index+200)){
+   const r=el(root,'tr');for(const value of [c.first_name||'—',c.email,c.company||'—',blocked.has(c.email)?'Suppressed':c.permission])el(r,'td',value)
+  }
+  index=Math.min(index+200,list.length);$('found').textContent=index+' of '+list.length+' contacts ';
+  if(index<list.length)button($('found'),'Show more',more,'link')
+ }
+ more()
+}
+function renderMessages(){
+ const root=$('messages');root.replaceChildren();const f=$('filter').value,cid=$('campaignFilter').value;
+ const messages=state.messages.filter(m=>(!f||m.status===f)&&(!cid||m.campaign_id===Number(cid))&&matches('messageSearch',m.email,m.company,m.subject));
+ if(!messages.length)empty(root,'No messages match this view.');
+ let index=0;
+ function more(){
+  for(const m of messages.slice(index,index+50)){
+   const a=el(root,'details'),summary=el(a,'summary',m.email+' · '+m.subject+' ');tag(summary,m.status,m.status==='sent'?'ok':m.status==='uncertain'?'bad':'');
+   el(a,'p',(state.campaigns.find(c=>c.id===m.campaign_id)?.name||'')+(m.sender_email?' · From '+m.sender_email:''));
+   el(a,'pre',m.body);if(m.error)el(a,'p',m.error);
+   if(manager&&m.status==='review')button(a,'Approve',async()=>{const j=await api('approve',{id:m.id});await refresh();note(j.approved?'Approved for delivery.':'Refresh required. Status changed.')},'');
+   if(manager&&m.status==='approved'){
+    if(!state.mailboxes.length){el(a,'p','Ask the owner to connect SMTP before sending.');continue}
+    const label=el(a,'label','Send from'),sel=el(label,'select');
+    for(const box of state.mailboxes)option(sel,box.email,box.email);
+    button(a,'Send this email',async()=>{
+     if(!confirm('Send from '+sel.value+' to '+m.email+'?'))return;
+     try{await api('send',{id:m.id,email:sel.value});note('Accepted by SMTP server.')}finally{await refresh()}
+    },'')
+   }
+  }
+  index+=50;if(index<messages.length)button(root,'Show more',()=>{root.lastChild.remove();more()})
+ }
+ more()
+}
+const blank={name:'',objective:'',sender_name:'',sender_company:'',subject:'',body:''};
+function values(){return Object.fromEntries(new FormData(form))}
+function fill(data){for(const k of Object.keys(blank))if(k in data)fields.namedItem(k).value=data[k]}
+function edit(camp){
+ if(running)throw Error('Wait for the current batch to finish.');
+ if(original&&(JSON.stringify(values())!==original||!$('proposal').hidden)&&!confirm('Discard unsaved changes?'))return false;
+ editing=camp?.id||null;fill(camp||blank);original=JSON.stringify(values());
+ $('editorTitle').textContent=camp?.name||'New campaign';$('instruction').value='';
+ $('proposal').hidden=$('undo').hidden=true;$('duplicate').hidden=$('batch').hidden=!editing;
+ $('progress').textContent='';eligibility();go('editor');return true
+}
+function eligibility(){
+ const blocked=new Set(state.suppression.map(x=>x.email));
+ const handled=new Set(state.messages.filter(m=>m.campaign_id===editing||['sent','sending','uncertain'].includes(m.status)).map(m=>m.contact_id));
+ const contacts=state.contacts.filter(c=>!blocked.has(c.email)&&!handled.has(c.id));
+ $('eligible').textContent=contacts.length+' eligible contacts. Already drafted, blocked or previously contacted leads are skipped.';
+ return contacts
+}
+async function suggest(home){
+ if(!state.configured.ai)throw Error('Connect an AI provider in Connections first.');
+ const instruction=$(home?'request':'instruction').value.trim();if(!instruction)throw Error('Describe your request first.');
+ const camp=state.campaigns.find(c=>c.id===Number($('target').value));
+ const source=home?(camp||blank):values();
+ const data=Object.fromEntries(Object.keys(blank).map(k=>[k,source[k]]));
+ note('Writing your template…');
+ let result;
+ try{result=await api('compose',{...data,instruction})}catch(err){await refresh();throw err}
+ if(home&&!edit(camp)){note('Request cancelled.');return}
+ $('instruction').value=instruction;suggestion=result;
+ $('suggestedName').textContent=result.name+' · '+result.objective;
+ $('suggestedSubject').textContent=result.subject;$('suggestedBody').textContent=result.body;
+ $('proposal').hidden=false;$('proposal').scrollIntoView({block:'center'});
+ note('Review the suggestion. Your saved campaign has not changed.')
+}
+bind($('ask'),()=>suggest(true));bind($('rewrite'),()=>suggest(false));
+bind($('apply'),()=>{previous=values();fill(suggestion);$('proposal').hidden=true;$('undo').hidden=false;note('Suggestion applied. Review sender details and save.');fields.namedItem('subject').focus()});
+bind($('discard'),()=>{$('proposal').hidden=true});
+bind($('undo'),()=>{fill(previous);$('undo').hidden=true});
+bind($('create'),()=>edit(null));
+let insertion=fields.namedItem('body');
+for(const k of ['subject','body'])fields.namedItem(k).onfocus=e=>insertion=e.target;
+for(const name of ['first_name','company','role','notes','sender_name','sender_company','objective','personalized_reason','opt_out'])
+ button($('variables'),name,()=>{insertion.setRangeText('{{'+name+'}}',insertion.selectionStart,insertion.selectionEnd,'end');insertion.focus()});
+async function save(id){
+ if(!form.reportValidity())return;
+ if(!$('proposal').hidden)throw Error('Use or discard the AI suggestion before saving.');
+ if(running)throw Error('Stop the current batch before editing the campaign.');
+ const data=values(),j=await api('campaign',{...data,id});original='';await refresh();
+ edit(state.campaigns.find(c=>c.id===j.id));note('Campaign saved. You can now generate review drafts.');$('batch').scrollIntoView({block:'center'})
+}
+bind($('duplicate'),()=>save(null));
+form.onsubmit=async e=>{e.preventDefault();$('save').disabled=true;try{await save(editing)}catch(err){error(err)}finally{$('save').disabled=false}};
+bind($('generate'),async()=>{
+ if(!editing||original!==JSON.stringify(values())||!$('proposal').hidden)throw Error('Save your template before generating drafts.');
+ if(!$('limit').reportValidity()||!$('limit').value)return;
+ const contacts=eligibility().slice(0,Number($('limit').value)),id=editing;
+ stopped=false;running=true;$('stop').disabled=false;let done=0;
+ try{
+  for(const c of contacts){
+   if(stopped)break;
+   $('progress').textContent='Processing '+(done+1)+' of '+contacts.length;
+   const j=await api('generate',{campaign_id:id,contact_id:c.id});if(j.generated)done++
+  }
+  note(done+' drafts generated. Review before sending.')
+ }finally{running=false;$('stop').disabled=true;$('progress').textContent=done+' drafts generated.';await refresh()}
+});
+$('stop').onclick=()=>{stopped=true};
+bind($('import'),async()=>{const file=$('file').files[0];if(!file)throw Error('Choose a CSV file.');
+ const j=await api('import',{csv:await file.text()});await refresh();note('Imported '+j.added+' · Skipped '+j.skipped)});
+bind($('suppress'),async()=>{await api('suppress',{email:$('suppressEmail').value});$('suppressEmail').value='';await refresh();note('Address suppressed.')});
+async function refresh(){
+ const first=!state;state=await api('state');
+ if(first){mount();note();fill(blank);original=JSON.stringify(values())}
+ for(const [id,label] of [['campaignFilter','All campaigns'],['target','Create a new template']]){
+  const select=$(id),value=select.value;select.replaceChildren();option(select,'',label);
+  for(const camp of state.campaigns)option(select,camp.id,(id==='target'?'Revise · ':'')+camp.name);
+  if([...select.options].some(o=>o.value===value))select.value=value
+ }
+ connections();overview();campaigns();contacts();renderMessages();eligibility();
+ $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
+ if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
+}
+$('search').oninput=$('contactSort').onchange=contacts;
+$('campaignSearch').oninput=$('campaignSort').onchange=campaigns;
+$('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=renderMessages;
+$('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI →':'Draft with AI →'};
+$('close').onclick=()=>note();
+$('logout').onclick=async e=>{e.preventDefault();try{await api('../security/logout',{});location.replace('/login')}catch(err){error(err)}};
+bind($('refresh'),refresh);refresh().catch(error)
+</script></html>

@@ -28,8 +28,9 @@ async function auth(op,data){
  const res=await fetch('/auth/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
  const j=await res.json();if(!res.ok)throw Error(j.error);
  if(j.next){
-   const openAI=new URLSearchParams(location.search).get('next')==='ai';
-   location.replace(openAI && j.next==='/'?'/ai':j.next);
+   const next=new URLSearchParams(location.search).get('next');
+   const target=next==='ai'?'/ai':next==='connections'?'/#connections':'/';
+   location.replace(j.next==='/'?target:j.next);
  }
  return j
 }

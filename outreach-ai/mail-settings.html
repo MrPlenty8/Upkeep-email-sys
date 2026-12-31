@@ -1,0 +1,14 @@
+<div class="bar"><h2>Connections</h2><a class="btn" href="/ai">AI Integration</a></div>
+<div id="accountList"></div>
+<details id="newAccount"><summary>+ Connect a sending address</summary>
+<form id="smtpForm" autocomplete="off">
+<div class="cols">
+<label>Mail provider<select id="mailProvider" name="provider"></select></label>
+<label>From address<input required type="email" name="email" placeholder="you@company.com"></label>
+<label>SMTP username<input name="username" placeholder="Defaults to the From address"></label>
+<label>SMTP or app password<input required type="password" name="password" autocomplete="new-password"></label>
+</div>
+<p class="hint" id="server"></p>
+<p>Use an authorized sender and provider-issued credentials. We verify login over TLS without sending email. Reconnecting the same address replaces its credentials only after a successful check.</p>
+<button>Test &amp; connect</button>
+</form></details>

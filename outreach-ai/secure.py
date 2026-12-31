@@ -21,6 +21,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from cryptography.fernet import Fernet
 
 import app
+import delivery
 
 
 def digest(value):
@@ -43,6 +44,8 @@ def build():
     app.init()
     with app.db() as c:
         c.executescript("""
+        CREATE TABLE IF NOT EXISTS mailboxes(email TEXT PRIMARY KEY,sealed BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS connection_checks(name TEXT PRIMARY KEY,ok INTEGER,checked INTEGER,detail TEXT);
         CREATE TABLE IF NOT EXISTS ai_settings(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,role TEXT,keyhash TEXT,
           active INTEGER DEFAULT 1,otp BLOB,last_step INTEGER DEFAULT 0,recovery TEXT DEFAULT '[]',
@@ -259,6 +262,101 @@ def build():
             return app.ai_defaults()
         return json.loads(cipher.decrypt(row['sealed']))['config']
 
+    def smtp_accounts():
+        with app.db() as c:
+            accounts=[json.loads(cipher.decrypt(r[0])) for r in c.execute(
+                'SELECT sealed FROM mailboxes ORDER BY email')]
+        fallback=delivery.environment()
+        if fallback and not any(a['email']==fallback['email'] for a in accounts):
+            accounts.append(fallback)
+        return accounts
+
+    def account_for(email):
+        for account in smtp_accounts():
+            if account['email']==email:
+                return account
+        raise ValueError('Choose a connected sender.')
+
+    def mark(name,ok,detail=''):
+        with app.db() as c:
+            c.execute('INSERT OR REPLACE INTO connection_checks VALUES(?,?,?,?)',
+                      (name,int(ok),int(time.time()),detail))
+
+    def smtp_check(account):
+        try:
+            with delivery.connect(account):
+                pass
+        except smtplib.SMTPAuthenticationError:
+            raise ValueError('SMTP login rejected. Check the username, app password and SMTP permissions.') from None
+        except Exception:
+            raise ValueError('Secure SMTP connection failed. Check the provider and outbound port.') from None
+
+    @web.post('/api/mail/<operation>')
+    def mailbox(operation):
+        require_owner()
+        if not g.fresh:
+            return {'error':'Sign in again before changing mailboxes.'},428
+        if not request.content_length or request.content_length>4096:
+            abort(403)
+        body=request.get_json()
+        if not isinstance(body,dict) or not isinstance(body.get('email'),str):
+            abort(400)
+        email=body['email'].strip().lower()
+        if not app.EMAIL.fullmatch(email) or len(email)>254 or any(x in email for x in ',;:'):
+            return {'error':'Enter one sender address.'},400
+        try:
+            if operation=='connect':
+                provider=body.get('provider')
+                if not isinstance(provider,str) or provider not in delivery.SERVICES:
+                    raise ValueError('Select a supported SMTP service.')
+                host,port=delivery.SERVICES[provider]
+                username=body.get('username') or email
+                password=body.get('password')
+                if not all(isinstance(x,str) and x.strip() and x.isprintable() for x in (username,password)):
+                    raise ValueError('Enter your SMTP credentials.')
+                account=dict(email=email,provider=provider,host=host,port=port,
+                             username=username.strip(),password=password)
+                smtp_check(account)
+                sealed=cipher.encrypt(json.dumps(account).encode())
+                with app.db() as c:
+                    c.execute('INSERT OR REPLACE INTO mailboxes VALUES(?,?)',(email,sealed))
+                mark(email,True)
+            elif operation=='check':
+                account=account_for(email)
+                try:
+                    smtp_check(account)
+                except ValueError as exc:
+                    mark(email,False,str(exc))
+                    raise
+                mark(email,True)
+            elif operation=='remove':
+                with app.LOCK,app.db() as c:
+                    if not c.execute('DELETE FROM mailboxes WHERE email=?',(email,)).rowcount:
+                        raise ValueError('Server accounts are managed outside the app.')
+                    c.execute('DELETE FROM connection_checks WHERE name=?',(email,))
+            else:
+                abort(404)
+        except ValueError as exc:
+            return {'error':str(exc)},400
+        with app.db() as c:
+            log(c,'SMTP '+operation+' '+email)
+        return {'ok':True}
+
+    @web.post('/api/connection-check')
+    def check_active_ai():
+        require_owner()
+        config=active_ai()
+        if not config[2]:
+            return {'error':'Connect an AI provider first.'},400
+        try:
+            app.ai_reason(dict(company='Example',role='Buyer',notes='Requested a demo'),
+                          dict(sender_company='Example Studio',objective='Arrange a demo'),config)
+        except ValueError as exc:
+            mark('ai',False,str(exc))
+            return {'error':str(exc)},400
+        mark('ai',True)
+        return {'ok':True}
+
     def require_owner():
         if g.role != 'owner' or g.email != owner:
             abort(403)
@@ -319,6 +417,7 @@ def build():
         with app.db() as c:
             c.execute('INSERT OR REPLACE INTO ai_settings(id,sealed) VALUES(1,?)',(sealed,))
             log(c,'AI provider activated '+provider)
+        mark('ai',True)
         return {'active':True}
 
     def ai_panel():
@@ -333,30 +432,56 @@ def build():
 
     @web.get('/')
     def dashboard():
-        html = page('index.html').replace('</header>', '<a style="color:white" href="/security">Security &amp; users</a></header>')
+        html=page('workspace.html')
         if g.role=='owner' and g.email==owner:
-            html=html.replace('<!--OWNER_AI-->',ai_panel())
-            html=html.replace('</nav>', '<a class="ai-tab" href="/ai">AI Integration</a></nav>')
-        if g.role=='viewer':
-            html=html.replace('</style>','section button{display:none}</style>')
-        return html.replace('const j=await r.json();',"""if(r.status===401)location.replace('/login');
-            if(r.status===428)location.assign('/login');
-            const j=await r.json();""")
+            html=html.replace('<!--OWNER-->',(app.ROOT/'mail-settings.html').read_text())
+        return html
 
     @web.get('/api/state')
     def state():
-        return app.state(active_ai())
+        config=active_ai()
+        data=app.state(config)
+        owner_view=g.role=='owner' and g.email==owner
+        data.update(role=g.role,limit=int(os.getenv('DAILY_LIMIT','50')))
+        with app.db() as c:
+            checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
+        data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
+                                  check=checks.get('ai'))
+        data['mailboxes']=[]
+        for account in smtp_accounts():
+            email=account['email']
+            item=dict(email=email,provider=account['provider'],check=checks.get(email))
+            if owner_view:
+                item.update(host=account['host'],port=account['port'])
+            data['mailboxes'].append(item)
+        data['configured']['smtp']=bool(data['mailboxes'])
+        if owner_view:
+            data['services']=delivery.SERVICES
+        return data
 
     @web.post('/api/<op>')
     def action(op):
-        if g.role=='viewer' or (g.role=='staff' and op not in ('campaign','import','generate')):
+        if g.role=='viewer' or (g.role=='staff' and op not in ('campaign','import','generate','compose')):
             abort(403)
         if op in ('send','approve','suppress') and not g.fresh:
             return {'error':'Sign in again before this action.'},428
         payload=request.get_json()
+        if not isinstance(payload,dict):
+            abort(400)
         try:
-            result=app.action(request.path,payload,active_ai() if op=="generate" else None)
+            if op=='send':
+                account=account_for(payload.get('email'))
+                result=app.send(int(payload['id']),account)
+                mark(account['email'],True)
+            else:
+                result=app.action(request.path,payload,active_ai() if op in ('generate','compose') else None)
+                if op=='compose':
+                    mark('ai',True)
         except ValueError as exc:
+            if op in ('generate','compose') and str(exc).startswith(('DeepSeek HTTP','OpenCode Go','AI response','Unable to verify','DeepSeek rate')):
+                mark('ai',False,str(exc))
+            if op=='send' and str(exc).startswith('SMTP attempt'):
+                mark(account['email'],False,'Delivery uncertain. Reconcile with the provider before retrying.')
             return {'error':str(exc)},400
         except Exception:
             return {'error':'Operation failed. Refresh before retrying.'},400
