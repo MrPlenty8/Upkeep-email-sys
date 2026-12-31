@@ -1,0 +1,31 @@
+# Outreach AI — local MVP
+Business lead personalization and approved email delivery. No university-specific functionality. No third-party Python dependencies. Python 3.10+ required.
+
+## Start on Mac / Linux
+```sh
+cd outreach-ai
+cp .env.example .env
+chmod 600 .env
+open -e .env # Mac; alternatively use your editor
+python3 app.py
+```
+Open http://127.0.0.1:8765 in your browser. On Windows use `copy .env.example .env`, edit with Notepad, then `py app.py`.
+
+## DeepSeek
+Create an API key at https://platform.deepseek.com/ and ensure your account has API credit. Paste the key after `DEEPSEEK_API_KEY=` in `.env`. Default model is `deepseek-flash`; the API endpoint is fixed to https://api.deepseek.com/chat/completions. Restart after changes. Never share the key in chat or commit it. Only company, role, notes, sender company and campaign objective go to the API; avoid including confidential or personal information in notes. If no AI variable is used, generation works without a key.
+
+## Sending
+Configure an authorized SMTP account supporting implicit TLS, port 465 (or its documented equivalent). For Gmail, use a supported app password, not your ordinary password; account policy may prohibit app passwords. Set SMTP_USER, SMTP_PASSWORD, SMTP_FROM (a permitted sender). Verify the provider's sending rules before live use. The application requires individual approval and an explicit send action for each message. SMTP acceptance is not guaranteed inbox delivery. DAILY_LIMIT defaults to 50, not a recommended volume or permission to send. Test with your own address first. Use only permissioned leads and honor applicable privacy and marketing laws. Record opt-outs promptly in Settings. Do not mark unknown recipients as opted in.
+
+## Workflow
+1. Export your existing leads to UTF-8 CSV; headers are `email,first_name,company,role,notes,permission`. Permission values: `opt_in` or `existing_relationship` (the latter is not automatically lawful for marketing; verify independently). Excel can export CSV. Sample data uses a reserved example.com address; do not send to it.
+2. Import leads. Invalid, duplicate and unqualified permission records are skipped. A database uniqueness constraint prevents duplicate emails.
+3. Create a campaign with sender identity, objective, subject and template. Supported variables are listed in the UI. Only `{{personalized_reason}}` is sent to the AI for generation; the rest is rendered from fixed template and contact data.
+4. Generate drafts in bounded batches. Stop after current request if needed. Existing campaign/contact messages are skipped. Review factual accuracy and approve individual drafts. Send explicitly from Review & send.
+5. Monitor your actual mailbox for replies and bounces. Add unsubscribe requests to Settings manually. Uncertain SMTP attempts must be reconciled in your provider before any further contact; there is intentionally no automatic retry. The application blocks repeat delivery to the same contact across campaigns.
+
+## Scope and limitations
+Local, single-user prototype, binds to loopback only. Do not expose to the internet or deploy as a multi-tenant service. SQLite persists campaigns, contacts, message statuses and suppression records. Back up the database while the server is stopped and protect it with OS permissions/full disk encryption. The local request token is a CSRF mitigation, not a multi-user authentication system. UI displays the first 500 contacts and 200 matching messages; generation uses the entire loaded contact list. No native XLSX, OAuth, inbox sync, reply classification, scheduled/background delivery, bulk send, provider webhooks, email-domain checks, or automatic unsubscribe endpoint. SMTP and DeepSeek live integrations require your credentials and have not been tested against live accounts. Review applicable consent, retention, sender identity and opt-out requirements before business use. This is not a production-ready service.
+
+## Tests
+`python3 -m unittest -v` runs isolated local tests with a mocked SMTP provider and no external sends.
