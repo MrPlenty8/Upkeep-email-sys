@@ -150,8 +150,9 @@ Upkip sends each request made on its website to POST /intake/requests. The
 team sees them on the Requests page. Upkip keeps the original request, its
 files, and the quote, order and invoice that follow. This app holds a copy.
 
-Set INTAKE_SECRET in vps.env to the same random value of at least 32
-characters used by Upkip, for example from `openssl rand -hex 32`. Without it
+Select Connect Upkip under Connections to create a key. It is stored encrypted
+and shown once, as the two lines to add to Upkip's .env file. Setting
+INTAKE_SECRET (at least 32 characters) in vps.env overrides it. Without either
 the endpoint answers 503. Each message is signed with the secret, and messages
 more than five minutes old are refused. Never commit or share the secret.
 

@@ -93,3 +93,21 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.deliver(big).status_code, 413)
         self.assertEqual(self.client.get('/api/requests', base_url='https://example.com').status_code, 401)
         self.assertEqual(self.client.post('/api/request-status', base_url='https://example.com', json={}).status_code, 403)
+
+    def test_key_created_in_the_dashboard(self):
+        os.environ['INTAKE_SECRET'] = ''
+        self.assertEqual(self.post('api/intake-key').status_code, 401)
+        self.enroll()
+        self.assertEqual(self.deliver(EXAMPLE).status_code, 503)
+        first, second = (self.post('api/intake-key').json['key'] for _ in range(2))
+        self.assertEqual(self.deliver(EXAMPLE, secret=first).status_code, 401)  # Replaced.
+        self.assertEqual(self.deliver(EXAMPLE, secret=second).status_code, 201)
+        state = self.client.get('/api/state', base_url='https://example.com', headers=self.headers)
+        self.assertEqual(state.json['intake'], {'ready': True, 'server': False})
+        self.assertNotIn(second, state.text)
+        with app.db() as c:
+            self.assertNotIn(second.encode(), c.execute('SELECT sealed FROM intake_key').fetchone()[0])
+        self.timer.return_value += 301
+        self.assertEqual(self.post('api/intake-key').status_code, 428)
+        os.environ['INTAKE_SECRET'] = SECRET
+        self.assertEqual(self.deliver(EXAMPLE).status_code, 200)

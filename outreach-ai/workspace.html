@@ -228,7 +228,21 @@ function connections(){
   }
  }
 }
+function intake(){
+ const root=$('intakeRow');if(!root)return;
+ root.replaceChildren();
+ const last=state.requests[0],r=line(root,'Upkip website',last?'Last request '+stamp(last.received):state.intake.ready?'Key created. Waiting for the first request.':'Create a key so Upkip can send requests here');
+ tag(r,last?'Receiving':state.intake.ready?'Ready':'Not connected',last?'ok':'warn');
+ if(!state.intake.server)button(r,state.intake.ready?'Replace key':'Connect Upkip',async()=>{
+  if(state.intake.ready&&!confirm('Create a new key? Upkip cannot send requests until you give it the new one.'))return;
+  const j=await api('intake-key',{});await refresh();
+  $('intakeLines').value='OUTREACH_INTAKE_URL='+j.url+'\nINTAKE_SECRET='+j.key;$('intakeNew').hidden=false;
+  note('Key created. Copy the two lines into Upkip.')
+ })
+}
 function setupMail(){
+ bind($('intakeHide'),()=>{$('intakeLines').value='';$('intakeNew').hidden=true});
+ bind($('intakeCopy'),async()=>{try{await navigator.clipboard.writeText($('intakeLines').value);note('Copied.')}catch{$('intakeLines').select();note('Copy the highlighted lines.')}});
  const sel=$('mailProvider'),f=$('smtpForm');
  option(sel,'','Select a provider');sel.required=true;for(const name of Object.keys(state.services))option(sel,name,name);
  sel.onchange=()=>{
@@ -475,7 +489,7 @@ async function refresh(){
   const select=$(id),value=select.value;select.replaceChildren();for(const [v,l] of items)option(select,v,l);
   if(!first&&items.some(i=>i[0]===value))select.value=value
  }
- $('quickAccess').hidden=state.has_passkey;connections();overview();renderRequests();campaigns();contacts();await renderMessages();
+ $('quickAccess').hidden=state.has_passkey;connections();intake();overview();renderRequests();campaigns();contacts();await renderMessages();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }
@@ -487,7 +501,7 @@ setInterval(async()=>{
  try{
   const fresh=(await api('requests')).requests;
   if(JSON.stringify(fresh)===JSON.stringify(state.requests)||['requestRows','overview'].some(id=>$(id).contains(document.activeElement)))return;
-  state.requests=fresh;renderRequests();overview()
+  state.requests=fresh;renderRequests();intake();overview()
  }catch{}
 },60000);
 $('campaignSearch').oninput=$('campaignSort').onchange=campaigns;

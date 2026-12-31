@@ -61,6 +61,7 @@ def build():
           cred TEXT UNIQUE, pub BLOB, counter INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,email TEXT,started INTEGER,
           seen INTEGER,verified INTEGER,ip TEXT,device TEXT);
+        CREATE TABLE IF NOT EXISTS intake_key(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS passkeys(cred TEXT PRIMARY KEY,email TEXT,pub BLOB,counter INTEGER);
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
@@ -177,9 +178,30 @@ def build():
     def version():
         return {'revision':os.getenv('OUTREACH_REVISION','development')}
 
+    def intake_secret():
+        """The server setting wins over a key created in Connections."""
+        if os.getenv('INTAKE_SECRET'):
+            return os.environ['INTAKE_SECRET']
+        with app.db() as c:
+            row = c.execute('SELECT sealed FROM intake_key WHERE id=1').fetchone()
+        return cipher.decrypt(row[0]).decode() if row else ''
+
+    @web.post('/api/intake-key')
+    def create_intake_key():
+        require_owner()
+        if not g.fresh:
+            return {'error':'Sign in again before changing the Upkip connection.'},428
+        if os.getenv('INTAKE_SECRET'):
+            return {'error':'The key is managed on the server in vps.env.'},400
+        key = secrets.token_hex(32)
+        with app.db() as c:
+            c.execute('INSERT OR REPLACE INTO intake_key VALUES(1,?)',(cipher.encrypt(key.encode()),))
+            log(c,'Upkip key created')
+        return {'url':origin+'/intake/requests','key':key}
+
     @web.post('/intake/requests')
     def intake():
-        secret = os.getenv('INTAKE_SECRET','')
+        secret = intake_secret()
         if len(secret) < 32:
             return {'error':'Intake is not configured.'},503
         if (request.content_length or 0) > 262_144:
@@ -650,6 +672,7 @@ def build():
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
         data['requests']=client_requests.listing()
+        data['intake']={'ready':len(intake_secret())>=32,'server':bool(os.getenv('INTAKE_SECRET'))}
         data['mailboxes']=[]
         for account in smtp_accounts():
             email=account['email']
