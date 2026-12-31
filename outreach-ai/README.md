@@ -156,6 +156,14 @@ INTAKE_SECRET (at least 32 characters) in vps.env overrides it. Without either
 the endpoint answers 503. Each message is signed with the secret, and messages
 more than five minutes old are refused. Never commit or share the secret.
 
+The public website form posts to /website/requests and needs no key, because
+anything in a web page can be read by visitors. Each request is saved before
+the visitor gets a reference, repeats are stored once, and the owner gets an
+email from the first connected mailbox that works. The email is best effort.
+The Requests page is the full record. Limits are 40 requests an hour from one
+address and 1,000 a day in total, counted since the last restart. Suspected
+robots are filed under Closed, not dropped.
+
 Requests are kept apart from marketing contacts. Asking for a quote is not
 permission for marketing. The app sends no automatic reply and passes no
 request data to the AI provider. The New, Contacted and Closed status stays
