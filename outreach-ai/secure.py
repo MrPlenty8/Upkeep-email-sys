@@ -24,7 +24,7 @@ from cryptography.fernet import Fernet
 import app
 import autopilot
 import client_requests
-import discord_alerts
+import github_alerts
 import leads
 import delivery
 
@@ -53,7 +53,7 @@ def build():
     cipher = Fernet(os.environ['FACTOR_KEY'].encode())
     app.init()
     client_requests.init()
-    discord_alerts.init()
+    github_alerts.init()
     with app.db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS team_policy(id INTEGER PRIMARY KEY CHECK(id=1),only_owner INTEGER NOT NULL);
@@ -106,8 +106,10 @@ def build():
         if event.startswith('send '):
             return  # counted in the sending summary
         who = {'Agreed to marketing':'A contact','Failed login':'Someone'}.get(event) or (email or g.email).split('@')[0]
-        place = f' from {request.remote_addr}' if event in ('Failed login','New device or network') else ''
-        discord_alerts.add(c,f'{who}: {event}{place}')
+        if event.startswith('Login '):
+            event = 'signed in with '+{'key':'an access key','join':'a new invitation'}.get(event[6:],'a passkey')
+        place = f' from {request.remote_addr}' if event in ('Failed login','New device or network') or event.startswith('signed in') else ''
+        github_alerts.add(c,f'{who}: {event}{place}')
 
     def seats(c,skip):
         """People who have access or an open invitation, without one address."""
@@ -157,7 +159,7 @@ def build():
         r.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY',
             'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer',
             'Content-Security-Policy':"default-src 'self'; script-src 'nonce-"+g.get('nonce','none')+
-            "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+            "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(' https://github.com' if request.endpoint=='dashboard' else '')})
         if request.endpoint == 'website':
             r.headers['Access-Control-Allow-Origin'] = '*'  # public and without cookies, from any address the site uses
         return r
@@ -236,7 +238,7 @@ def build():
             result, status = client_requests.receive(message)
             if status == 201:
                 with app.db() as c:
-                    discord_alerts.add(c,'New request '+str(message['request']['ref']))
+                    github_alerts.add(c,'New request '+str(message['request']['ref']))
             return result, status
         except ValueError as exc:
             return {'error':'Invalid JSON.' if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)) else str(exc)},422
@@ -293,7 +295,7 @@ def build():
                 tell_owner(ref,details)
                 item = details['items'][0]  # never the client's name or contact details
                 with app.db() as c:
-                    discord_alerts.add(c,f"New website request {ref}: {item['quantity'][:20]} x {item['description'][:80]}, to {details['destination']['city'][:40]}")
+                    github_alerts.add(c,f"New website request {ref}: {item['quantity'][:20]} x {item['description'][:80]}, to {details['destination']['city'][:40]}")
         return reply(201 if details is not None else 200,f'Your reference is {ref}. We will contact you soon.',ref=ref)
 
     @web.get('/login')
@@ -535,48 +537,73 @@ def build():
             log(c,'SMTP '+operation+' '+email)
         return {'ok':True}
 
-    alerts=web.alerts=discord_alerts.Sender(cipher,mark)
+    alerts=web.alerts=github_alerts.Sender(cipher,mark)
+    creating = {}  # one GitHub setup at a time, tied to the session that began it
 
-    @web.post('/api/discord/<operation>')
-    def discord_settings(operation):
+    @web.post('/api/github/<operation>')
+    def github_settings(operation):
         require_owner()
         if not g.fresh:
-            return {'error':'Sign in again before changing Discord alerts.'},428
-        if not request.content_length or request.content_length>4096:
-            abort(403)
-        body=request.get_json()
-        if not isinstance(body,dict):
-            abort(400)
-        if operation not in ('connect','test','remove'):
-            abort(404)
-        old=alerts.url()
-        url=body.get('url') if operation=='connect' else old
-        if isinstance(url,str):
-            url=url.strip()
-        if operation!='connect' and not old:
-            return {'error':'Discord is not connected.'},400
-        if operation!='remove':
+            return {'error':'Sign in again before changing GitHub alerts.'},428
+        if operation=='start':
+            state=secrets.token_urlsafe(32)
+            creating.clear()
+            creating.update(state=state,sid=g.sid,expires=g.now+3600)
+            return {'url':'https://github.com/settings/apps/new?state='+state,'manifest':json.dumps(github_alerts.manifest(origin))}
+        if operation=='test':
             try:
-                discord_alerts.test(url)
+                alerts.test()
             except ValueError as exc:
-                if operation=='test':
-                    mark('discord',False,str(exc))
+                mark('github',False,str(exc))
                 return {'error':str(exc)},400
-            if operation=='connect':
-                with app.db() as c:
-                    alerts.connect(c,url)
-            mark('discord',True)
+            mark('github',True)
             alerts.wake.set()
-        if old and (operation=='remove' or url!=old):
-            text='Discord alerts were '+('turned off' if operation=='remove' else 'moved to another channel')
-            alerts.farewell(old,text+' by '+g.email.split('@')[0])
-            alert(text,g.email)
+        elif operation=='remove':
+            farewell('turned off')
+        else:
+            abort(404)
         with app.db() as c:
-            log(c,'Discord '+operation)
+            log(c,'GitHub alerts '+operation)
             if operation=='remove':
                 alerts.disconnect(c)
-                c.execute("DELETE FROM connection_checks WHERE name='discord'")
+                c.execute("DELETE FROM connection_checks WHERE name='github'")
         return {'ok':True}
+
+    def farewell(change):
+        if alerts.settings():
+            text=f"GitHub alerts were {change} by {g.email.split('@')[0]}"
+            alerts.farewell(text)
+            alert(text,g.email)
+
+    @web.get('/github/created')
+    def github_created():
+        require_owner()
+        state=creating.get('state','')
+        if (not state or creating['sid']!=g.sid or creating['expires']<=g.now
+                or not secrets.compare_digest(state.encode(),request.args.get('state','').encode())):
+            abort(403)
+        creating.clear()
+        farewell('moved')
+        try:
+            slug=alerts.create(request.args.get('code',''))
+        except ValueError as exc:
+            mark('github',False,str(exc))
+            return redirect('/#connections')
+        mark('github',False,'Install the app on one private repository to finish.')
+        with app.db() as c:
+            log(c,'GitHub alerts created')
+        return redirect(f'https://github.com/apps/{slug}/installations/new')
+
+    @web.get('/github/installed')
+    def github_installed():
+        require_owner()
+        try:
+            alerts.attach()
+            mark('github',True)
+            alerts.wake.set()
+        except ValueError as exc:
+            mark('github',False,str(exc))
+        return redirect('/#connections')
 
     # Signed opt-out links work without an account.
     def signature(email,purpose='unsubscribe'):
@@ -628,13 +655,13 @@ def build():
             return shell % '<h1>Unsubscribe</h1><p>Stop all further emails to this address.</p><button>Unsubscribe</button>'
         app.action('/api/suppress',{'email':email})
         with app.db() as c:
-            discord_alerts.add(c,'A contact unsubscribed')
+            github_alerts.add(c,'A contact unsubscribed')
         return shell % '<h1>You are unsubscribed</h1><p>We will not email this address again.</p>'
 
     def notify(subject,message):
         """Tell every owner, using the first sending account that works."""
         with app.db() as c:
-            discord_alerts.add(c,message)
+            github_alerts.add(c,message)
             people=[r[0] for r in c.execute('SELECT email,active FROM users') if r[1] and (r[0]==owner or not owner_only(c))]
         def deliver():
             for account in smtp_accounts():
@@ -679,7 +706,7 @@ def build():
 
     def search_done(text):
         with app.db() as c:
-            discord_alerts.add(c,text)
+            github_alerts.add(c,text)
 
     finder=web.finder=leads.Finder(active_ai,search_key,suggest,search_done)
 
@@ -931,7 +958,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
         data['requests']=client_requests.listing()
         data['search']=bool(search_key())
         data['intake']={'ready':len(intake_secret())>=32,'server':bool(os.getenv('INTAKE_SECRET'))}
-        data['discord']={'connected':bool(alerts.url()),'check':checks.get('discord')}
+        data['github']={'connected':'repo' in (linked:=alerts.settings()),'started':bool(linked),'repo':linked.get('repo'),'check':checks.get('github')}
         data['mailboxes']=[]
         for account in smtp_accounts():
             email=account['email']

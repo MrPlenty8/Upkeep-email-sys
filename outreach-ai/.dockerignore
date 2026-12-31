@@ -11,7 +11,7 @@
 !ai.html
 !autopilot.py
 !client_requests.py
-!discord_alerts.py
+!github_alerts.py
 !leads.py
 !delivery.py
 !workspace.html

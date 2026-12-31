@@ -163,15 +163,21 @@ email, from an introduction campaign, with a link to say yes. Those who agree
 move to the "Said yes" list and can receive normal campaigns. Laws differ and
 may require consent before any marketing. Take legal advice for your market.
 
-## Discord alerts
+## GitHub alerts
 
-Under Connections, paste a webhook from a private Discord channel. New website
-and Upkip requests, sign-ins, failed sign-ins, team changes, campaign changes,
-finished searches, opt-outs and other recorded actions are then posted there
-with the time in UTC. Campaign emails are reported as a count at most every five
-minutes. Client names, phone numbers and full email addresses are left out. The
-webhook is stored encrypted. Notices wait in the database for up to seven days
-when Discord is unavailable, and never delay the app.
+Under Connections, select Connect GitHub, create the GitHub App it proposes and
+install it on one private repository. Every sign-in, failed sign-in, new client
+request, team or campaign change, finished search, opt-out and other recorded
+action is then posted there as a comment on a monthly issue, with the time in
+UTC. The comment mentions the person who created the app, so GitHub Mobile can
+show it as a push message when push for direct mentions is on. GitHub does not
+notify people of their own comments, which is why Outreach has its own app.
+
+Campaign emails are reported as a count at most every five minutes. Client
+names, phone numbers and full email addresses are left out. The app may only
+write issues. Its key is stored encrypted. Notices wait in the database for up to
+seven days when GitHub is unavailable, and never delay the app. After Disconnect
+the empty app can be deleted in GitHub under Developer settings.
 
 ## Access
 

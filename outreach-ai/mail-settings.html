@@ -19,12 +19,11 @@
 <div class="tools"><button type="button" id="intakeCopy">Copy</button><button type="button" id="intakeHide" class="light">Hide</button></div></div>
 <h3>Finding businesses</h3>
 <div id="searchRow"></div>
-<h3>Discord alerts</h3>
-<div id="discordRow"></div>
-<details id="discordNew"><summary>Connect a Discord channel</summary>
-<form id="discordForm" autocomplete="off">
-<p>In Discord, open the settings of a private channel, select Integrations, then Webhooks, then New Webhook, and copy its URL. Anyone in that channel can read the alerts.</p>
-<label>Webhook URL<input required type="password" name="url" autocomplete="off"></label>
-<p class="hint">Stored encrypted and never shown again. We send one test message. Alerts leave out client names, phone numbers and full email addresses. Times are UTC.</p>
-<button>Test &amp; connect</button>
-</form></details>
+<h3>GitHub alerts</h3>
+<div id="githubRow"></div>
+<details id="githubHelp"><summary>How to get alerts on your phone</summary>
+<p>1. Select Connect GitHub. GitHub opens. Select Create GitHub App.</p>
+<p>2. Choose Only select repositories, pick one private repository, then select Install.</p>
+<p>3. In the GitHub mobile app, open Profile, Settings, Notifications and turn on push notifications for direct mentions.</p>
+<p class="hint">The app can write issues in that repository and nothing else. Anyone who can open the repository can read the alerts. Client names, phone numbers and full email addresses are left out. Times are UTC.</p>
+</details>
