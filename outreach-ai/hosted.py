@@ -15,6 +15,9 @@ import app
 
 
 def create_app():
+    if os.getenv("AUTH_MODE") == "secure":
+        from secure import build
+        return build()
     web = Flask(__name__)
     web.config['MAX_CONTENT_LENGTH'] = 20_000_000
     local = os.getenv('AUTH_MODE') == 'access-key'

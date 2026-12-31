@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Outreach AI</title>
+<style>*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100svh;background:#edf2f7;color:#14263d;font:16px system-ui}form{background:white;border-top:5px solid #137568;width:min(92%,410px);padding:36px;border-radius:16px;box-shadow:0 16px 52px #12283d16}input,button{display:block;width:100%;padding:13px;border:1px solid #bac8d6;border-radius:8px;font:inherit;margin:7px 0 20px}button{background:#14675c;color:white;border:0;cursor:pointer;font-weight:600;margin-bottom:0}small{font-weight:700;color:#14675c;letter-spacing:.12em}h1{margin:10px 0 26px}</style>
+<form id="sign"><small>OUTREACH AI</small><h1>Sign in</h1>
+<button type="button" id="pass">Use a passkey</button>
+<p>Or use your access key and authenticator</p>
+<label>Email<input name="email" type="email" autocomplete="username" required></label>
+<label>Access key<input name="key" type="password" autocomplete="current-password" required></label>
+<details id="setup"><summary>First sign-in · owner setup</summary>
+<label>Setup key from the VPS<input name="setup" type="password" autocomplete="off"></label>
+<p>Leave the authenticator field empty and select Continue to get your QR code.</p></details>
+<div id="pair" hidden>Scan in your authenticator app.<img alt="Authenticator QR" width="260" id="qr"><div id="seed" style="overflow-wrap:anywhere"></div></div>
+<label>Authenticator or recovery code<input name="code" autocomplete="one-time-code"></label>
+<button>Continue</button><p role="alert" id="msg"></p></form>
+<script>
+async function auth(op,data){
+ const res=await fetch('/auth/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const j=await res.json();if(!res.ok)throw Error(j.error);
+ if(j.next)location.replace(j.next);return j
+}
+sign.onsubmit=async e=>{e.preventDefault();try{
+ const j=await auth('key',Object.fromEntries(new FormData(sign)));
+ if(j.qr){pair.hidden=false;qr.src='data:image/svg+xml;base64,'+j.qr;seed.textContent=j.seed;msg.textContent='Enter the six-digit code and continue.'}
+}catch(e){msg.textContent=e.message}};
+pass.onclick=async()=>{try{
+ const options=await auth('options',{});
+ const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)});
+ await auth('passkey',{credential:credential.toJSON()})
+}catch(e){msg.textContent=e.message}};
+</script></html>

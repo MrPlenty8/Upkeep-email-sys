@@ -4,7 +4,9 @@ services:
     restart: unless-stopped
     env_file: vps.env
     environment:
-      AUTH_MODE: access-key
+      AUTH_MODE: secure
+      OWNER_ONLY: "1"
+      PUBLIC_HOST: outreach.2-25-240-90.sslip.io
       OUTREACH_DB: /data/outreach.sqlite3
     volumes:
       - database:/data
