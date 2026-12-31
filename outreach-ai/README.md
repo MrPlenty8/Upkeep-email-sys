@@ -67,3 +67,38 @@ contacts, messages and suppression records. Editors can also change data and sen
 
 Run python3 -m unittest test_app check_hosted after installing requirements.txt.
 The hosted tests use temporary data and simulated Cloudflare signing keys.
+
+## VPS owner access
+
+The VPS uses vps.yaml, one Gunicorn worker and an HTTPS Traefik route.
+OWNER_ONLY=1 prevents other accounts and disables invitation and reset controls.
+Use a private VPS terminal as root and run the following for initial pairing.
+
+    cd /opt/upkeep-outreach
+    cat owner.key setup.key
+
+Use the first line as the access key and the second in First sign-in.
+Submit once without a code. Scan the QR in an authenticator, then submit
+a fresh code in the same form. Save recovery codes from Security & users
+offline. Access key plus a recovery code works once per code. For passkeys
+use the current HTTPS hostname and a recent browser. Enroll again after a
+hostname change using the key and authenticator. Never share these secrets.
+
+Only a VPS administrator can opt into additional users by setting OWNER_ONLY
+to "0" in vps.yaml and recreating the service. Invite keys are shown once.
+Editors in the legacy deployment are not transferred. The secure deployment
+requires one EDITORS address for the owner. Keep vps.env and all keys private.
+To confirm a fresh sign-in before sensitive changes, use Verify again.
+
+The daily 03:17 server-time job creates database backups in backups/ and
+checks decryption and SQLite integrity. Keep separate secure off-server copies
+of backup.key, vps.env (including FACTOR_KEY), owner.key and encrypted backups.
+A VPS compromise could expose local keys. To restore, stop the service, preserve
+its existing database, decrypt the chosen backup using GnuPG with backup.key
+and restore the SQLite file to the database volume owned by UID 10001.
+A restore can revive revoked accounts, recovery codes and sent-message records.
+Reconcile before resuming access or delivery.
+
+The old verify_vps.py script only applies to the legacy access-key deployment.
+Test the secure login using python -m unittest check_secure in an isolated
+environment. Do not run test enrollments against production accounts.

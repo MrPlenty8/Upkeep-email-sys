@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+state=/var/lib/upkeep-release
+cd /opt/upkeep-outreach
+exec 9>"$state/lock"
+flock -n 9 || exit 0
+[[ ! -f "$state/paused" ]] || exit 0
+repo=(git --git-dir="$state/repo")
+compose=(docker compose -f vps.yaml)
+"${repo[@]}" fetch -q --no-tags git@github.com:MrPlenty8/Upkeep-email-sys.git \
+    refs/heads/main:refs/heads/main refs/heads/release/vps:refs/heads/release/vps
+sha=$("${repo[@]}" rev-parse refs/heads/release/vps)
+"${repo[@]}" merge-base --is-ancestor "$sha" refs/heads/main
+[[ "$sha" != "$(cat "$state/live" 2>/dev/null || true)" ]] || exit 0
+[[ "$sha" != "$(cat "$state/failed" 2>/dev/null || true)" ]] || exit 0
+work=$(mktemp -d "$state/stage.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+# Never replace the VPS Compose definition, credentials, backup job or host scripts.
+"${repo[@]}" archive "$sha:outreach-ai" | tar -x -C "$work" --no-same-owner
+test -z "$(find "$work" -type l -print -quit)"
+container=$("${compose[@]}" ps -q app)
+previous=$(docker inspect --format '{{.Image}}' "$container")
+image=$(docker inspect --format '{{.Config.Image}}' "$container")
+[[ "$image" = upkeep-outreach-app || "$image" = upkeep-outreach-app:latest ]]
+docker build --build-arg "OUTREACH_REVISION=$sha" --label "org.opencontainers.image.revision=$sha" -t upkeep-outreach-candidate "$work"
+./backup
+docker tag "$previous" upkeep-outreach-previous
+docker tag upkeep-outreach-candidate "$image"
+start() { "${compose[@]}" up -d --no-deps --no-build --force-recreate app; }
+url=https://outreach.2-25-240-90.sslip.io
+check() {
+  local revision
+  revision=$(curl -fsS --max-time 5 "$url/version" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revision"])') || return 1
+  [[ "$revision" == "$sha" ]] &&
+    curl -fsS --max-time 5 "$url/login" -o /dev/null &&
+    [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url/api/state")" == 401 ]]
+}
+if start; then
+  for attempt in {1..10}; do
+    sleep 3
+    if check; then
+      echo "$sha" >"$state/live"
+      echo "Running $sha"
+      exit 0
+    fi
+  done
+fi
+echo "Failed health check for $sha. Restoring previous image." >&2
+docker tag "$previous" "$image"
+start
+echo "$sha" >"$state/failed"
+exit 1

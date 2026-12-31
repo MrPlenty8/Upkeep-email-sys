@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+cd /opt/upkeep-outreach
+if ! test -t 0 || ! test -t 1; then
+    echo 'Run this from a private interactive VPS terminal.' >&2
+    exit 1
+fi
+docker compose -f vps.yaml exec app python -c "$(cat owner_pair.py)"

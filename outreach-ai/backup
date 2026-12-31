@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/upkeep-outreach
+umask 077
+mkdir -p backups
+test -s backup.key || openssl rand -hex 32 >backup.key
+name="backups/$(date -u +%Y%m%dT%H%M%SZ).sqlite3.gpg"
+docker compose -f vps.yaml exec -T app python -c 'import sqlite3,os,sys
+source=sqlite3.connect(os.environ["OUTREACH_DB"])
+copy=sqlite3.connect(":memory:")
+source.backup(copy)
+assert copy.execute("pragma integrity_check").fetchone()[0]=="ok"
+sys.stdout.buffer.write(copy.serialize())' | gpg --batch --pinentry-mode loopback --passphrase-file backup.key --symmetric --cipher-algo AES256 -o "$name.part"
+gpg --quiet --batch --pinentry-mode loopback --passphrase-file backup.key --decrypt "$name.part" | python3 -c 'import sys,sqlite3
+c=sqlite3.connect(":memory:")
+c.deserialize(sys.stdin.buffer.read())
+assert c.execute("pragma integrity_check").fetchone()[0]=="ok"'
+mv "$name.part" "$name"
+find backups -type f -name '*.sqlite3.gpg' -mtime +30 -delete

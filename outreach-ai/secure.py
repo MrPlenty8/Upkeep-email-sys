@@ -43,6 +43,7 @@ def build():
     app.init()
     with app.db() as c:
         c.executescript("""
+        CREATE TABLE IF NOT EXISTS ai_settings(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,role TEXT,keyhash TEXT,
           active INTEGER DEFAULT 1,otp BLOB,last_step INTEGER DEFAULT 0,recovery TEXT DEFAULT '[]',
           cred TEXT UNIQUE, pub BLOB, counter INTEGER DEFAULT 0);
@@ -89,7 +90,7 @@ def build():
         g.email = ''
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
-        if request.endpoint in ('signin','auth'):
+        if request.endpoint in ('signin','auth','version'):
             return
         g.sid = digest(session.get('sid',''))
         with app.db() as c:
@@ -115,7 +116,25 @@ def build():
 
     def page(name):
         g.nonce = secrets.token_urlsafe()
-        return (app.ROOT/name).read_text().replace('<script>',f'<script nonce="{g.nonce}">').replace('__TOKEN__',g.get('token',''))
+        html=(app.ROOT/name).read_text()
+        if name != 'signin.html':
+            html += '''<script>
+            (()=>{
+              let until=Date.now()+900000;
+              const send=window.fetch.bind(window);
+              window.fetch=async (...args)=>{
+                const response=await send(...args);
+                if(response.status===401)location.replace('/login');
+                if(response.ok)until=Date.now()+900000;
+                return response
+              };
+              function lock(){if(Date.now()>=until)location.replace('/login')}
+              setInterval(lock,1000);
+              document.addEventListener('visibilitychange',lock);
+              window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+            })()
+            </script>'''
+        return html.replace('<script>',f'<script nonce="{g.nonce}">').replace('__TOKEN__',g.get('token',''))
 
     @web.errorhandler(401)
     @web.errorhandler(403)
@@ -124,9 +143,18 @@ def build():
         return {'error':{401:'Sign in again.',403:'Access denied. Check credentials and permissions.',
                          429:'Too many attempts. Wait 10 minutes.'}[e.code]},e.code
 
+    @web.get('/version')
+    def version():
+        return {'revision':os.getenv('OUTREACH_REVISION','development')}
+
     @web.get('/login')
     def signin():
-        return page('signin.html')
+        with app.db() as c:
+            row = c.execute('SELECT last_step,cred FROM users WHERE email=?',(owner,)).fetchone()
+        pairing = only and not row['last_step']
+        return (page('signin.html')
+                .replace('__PAIRING__', 'true' if pairing else 'false')
+                .replace('__PASSKEY__', '' if not only or row['cred'] else 'hidden'))
 
     def challenge(c,purpose,opt):
         ident = secrets.token_urlsafe()
@@ -222,9 +250,74 @@ def build():
                     alert('Repeated login failures',request.remote_addr)
                 return {'error':'Check your credentials. Use a fresh authenticator code.'},403
 
+    def active_ai():
+        with app.db() as c:
+            row = c.execute('SELECT sealed FROM ai_settings WHERE id=1').fetchone()
+        if not row:
+            return app.ai_defaults()
+        return json.loads(cipher.decrypt(row['sealed']))['config']
+
+    def require_owner():
+        if g.role != 'owner' or g.email != owner:
+            abort(403)
+
+    # Only one pending owner change. Keep the key off the client and out of logs.
+    pending = {}
+    pending_lock = threading.Lock()
+
+    @web.post('/api/ai/<operation>')
+    def ai_settings(operation):
+        require_owner()
+        if not g.fresh:
+            return {'error':'Sign in again to manage AI settings.'},428
+        if not request.content_length or request.content_length > 8192:
+            abort(403)
+        body = request.get_json()
+        if not isinstance(body,dict):
+            abort(403)
+        if operation == 'test':
+            provider = body.get('provider')
+            models = {'deepseek':'deepseek-flash','opencode-go':app.GO_MODEL}
+            if not isinstance(provider,str) or provider not in models:
+                return {'error':'Choose a supported provider.'},400
+            if provider=='opencode-go' and body.get('confirmed') is not True:
+                return {'error':'Confirm your subscription permits this use.'},400
+            key = body.get('key')
+            if not isinstance(key,str) or not 12 <= len(key) <= 512 or not key.isascii() or not key.isprintable() or ' ' in key:
+                return {'error':'Enter a valid API key.'},400
+            config = [provider,models[provider],key]
+            try:
+                app.ai_reason(dict(company='Example',role='Buyer',notes='Requested a demo'),
+                              dict(sender_company='Example Studio',objective='Arrange a demo'),config)
+            except ValueError as exc:
+                return {'error':str(exc)},400
+            with app.db() as c:
+                log(c,'AI connection tested '+provider)
+            ticket = secrets.token_urlsafe()
+            sealed = cipher.encrypt(json.dumps(dict(config=config)).encode())
+            with pending_lock:
+                pending.clear()
+                pending.update(ticket=ticket,sid=g.sid,sealed=sealed,expires=g.now+300,provider=provider)
+            return {'ticket':ticket}
+        if operation != 'activate':
+            abort(404)
+        with pending_lock:
+            if (not pending or pending['sid']!=g.sid or pending['expires']<=g.now
+                    or body.get('ticket')!=pending['ticket']):
+                return {'error':'Test the connection again.'},400
+            sealed,provider = pending['sealed'],pending['provider']
+            pending.clear()
+        with app.db() as c:
+            c.execute('INSERT OR REPLACE INTO ai_settings(id,sealed) VALUES(1,?)',(sealed,))
+            log(c,'AI provider activated '+provider)
+        return {'active':True}
+
     @web.get('/')
     def dashboard():
         html = page('index.html').replace('</header>', '<a style="color:white" href="/security">Security &amp; users</a></header>')
+        if g.role=='owner' and g.email==owner:
+            panel=(app.ROOT/'ai-panel.html').read_text().replace('<script>',f'<script nonce="{g.nonce}">')
+            html=html.replace('<!--OWNER_AI-->',panel)
         if g.role=='viewer':
             html=html.replace('</style>','section button{display:none}</style>')
         return html.replace('const j=await r.json();',"""if(r.status===401)location.replace('/login');
@@ -233,7 +326,7 @@ def build():
 
     @web.get('/api/state')
     def state():
-        return app.state()
+        return app.state(active_ai())
 
     @web.post('/api/<op>')
     def action(op):
@@ -243,7 +336,7 @@ def build():
             return {'error':'Sign in again before this action.'},428
         payload=request.get_json()
         try:
-            result=app.action(request.path,payload)
+            result=app.action(request.path,payload,active_ai() if op=="generate" else None)
         except ValueError as exc:
             return {'error':str(exc)},400
         except Exception:
@@ -267,6 +360,7 @@ def build():
                 log(c,op)
                 return {'next':'/login'}
             if op=='list':
+                c.execute("DELETE FROM sessions WHERE seen<=? OR started<=?",(g.now-900,g.now-28800))
                 scope = () if g.role=='owner' else (g.email,)
                 where = '' if not scope else ' WHERE email=?'
                 def rows(sql):
@@ -291,7 +385,7 @@ def build():
                 except Exception:
                     abort(403)
                 c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',
-                          (wa.bytes_to_base64url(registration.credential_id),registration.credential_public_key,
+                          (base64.urlsafe_b64encode(registration.credential_id).decode().rstrip("="),registration.credential_public_key,
                            registration.sign_count,g.email))
             elif op=='codes':
                 codes=[secrets.token_hex(10) for _ in range(8)]

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Root console only. Verify access before changing the running deployment."""
+import getpass
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+if not sys.stdin.isatty() or not sys.stdout.isatty():
+    raise SystemExit('Use the private VPS terminal.')
+os.chdir('/opt/upkeep-outreach')
+sys.path.insert(0,os.getcwd())
+import app
+
+os.umask(0o077)
+print('OpenCode Go ·',app.GO_MODEL)
+print('Go is intended for coding agents. Confirm your plan permits email personalization.')
+print('Disable Use balance in OpenCode to avoid paid fallback. Activation signs you out.')
+if input('Activate for this use? [y/N] ').strip().lower() not in ('yes','y'):
+    raise SystemExit('No change.')
+key=getpass.getpass('OpenCode Go API key (hidden): ').strip()
+if not re.fullmatch(r'[a-zA-Z0-9_./+=~-]{12,512}',key):
+    raise SystemExit('Invalid key format. No change.')
+try:
+    usage=app.go_usage(key)
+except ValueError as exc:
+    raise SystemExit(str(exc)) from None
+print('Verified. Usage:',', '.join(f"{m} {float(usage[m]['percent']):g}%" for m in ('rolling','weekly','monthly')))
+if input('Test one synthetic draft (uses allowance, sends no email)? [y/N] ').strip().lower() in ('yes','y'):
+    os.environ.update(AI_PROVIDER='opencode-go',OPENCODE_API_KEY=key)
+    try:
+        app.ai_reason(dict(company='Example',role='Buyer',notes='Requested a demo'),
+                      dict(sender_company='Example Studio',objective='Arrange a demo'))
+    except ValueError as exc:
+        raise SystemExit(str(exc)+' No settings changed.') from None
+    finally:
+        del os.environ['OPENCODE_API_KEY']
+    print('Test passed.')
+env=Path('vps.env')
+previous=env.read_text()
+lines=[line for line in previous.splitlines() if not line.startswith(('AI_PROVIDER=','OPENCODE_API_KEY='))]
+def save(text):
+    with tempfile.NamedTemporaryFile(mode='w',dir='.',delete=False) as f:
+        f.write(text)
+    os.replace(f.name,env)
+
+def restart():
+    return subprocess.run(['docker','compose','-f','vps.yaml','up','-d','--build','--force-recreate','app'],
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0 and subprocess.run(
+        ['curl','-fsS','--retry','5','--retry-all-errors','--max-time','8','-o','/dev/null',
+        'https://outreach.2-25-240-90.sslip.io/login']).returncode==0
+
+save('\n'.join(lines+['AI_PROVIDER=opencode-go','OPENCODE_API_KEY='+key,'']))
+if not restart():
+    save(previous)
+    if not restart():
+        raise SystemExit('Settings restored. Check app service status.')
+    raise SystemExit('Activation failed. Previous settings restored.')
+print('OpenCode Go activated. Sign in again to generate personalized drafts.')

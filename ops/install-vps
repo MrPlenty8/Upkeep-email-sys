@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Run once on the existing VPS, with this directory's scripts present.
+set -euo pipefail
+cd "$(dirname "$0")"
+test "$(id -u)" = 0
+test -s /opt/upkeep-outreach/vps.env
+test -x /opt/upkeep-outreach/backup
+for tool in git docker flock ssh curl python3; do command -v "$tool" >/dev/null; done
+state=/var/lib/upkeep-release
+install -d -m 700 "$state"
+if [[ ! -e "$state/key" ]]; then
+  ssh-keygen -q -t ed25519 -N '' -C upkeep-vps-read-only -f "$state/key"
+fi
+echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$state/hosts"
+git init --bare -q "$state/repo"
+git --git-dir="$state/repo" config core.sshCommand "ssh -i $state/key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$state/hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+install -m 700 pull-release /usr/local/sbin/upkeep-pull
+cat >/etc/systemd/system/upkeep-release.service <<'UNIT'
+[Unit]
+Description=Update Outreach from the tested GitHub release branch
+After=docker.service network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/upkeep-pull
+TimeoutStartSec=15min
+UNIT
+cat >/etc/systemd/system/upkeep-release.timer <<'UNIT'
+[Unit]
+Description=Check for new Outreach releases
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=2min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now upkeep-release.timer
+cat "$state/key.pub"

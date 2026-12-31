@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../outreach-ai"
+# Test modules only. Never mount .env files, real databases or host credentials.
+mounts=()
+for file in test_*.py check_*.py owner_pair.py; do
+    mounts+=(--mount "type=bind,src=$PWD/$file,dst=/srv/$file,readonly")
+done
+docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev \
+    "${mounts[@]}" "$1" python -B -m unittest -v test_app check_hosted check_go check_panel check_pair check_secure
