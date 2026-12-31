@@ -1,6 +1,7 @@
 """HTTPS deployment with a single trusted Traefik hop."""
 import base64
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -21,6 +22,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from cryptography.fernet import Fernet
 
 import app
+import client_requests
 import delivery
 
 
@@ -42,6 +44,7 @@ def build():
     initial_only = os.getenv('OWNER_ONLY') != '0'
     cipher = Fernet(os.environ['FACTOR_KEY'].encode())
     app.init()
+    client_requests.init()
     with app.db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS team_policy(id INTEGER PRIMARY KEY CHECK(id=1),only_owner INTEGER NOT NULL);
@@ -99,6 +102,8 @@ def build():
         g.now = int(time.time())
         g.device = request.user_agent.string[:180]
         g.email = ''
+        if request.endpoint == 'intake':
+            return  # signed by Upkip instead of a user session
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
             abort(403)
         if request.endpoint in ('signin','auth','version','static'):
@@ -119,7 +124,8 @@ def build():
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
                 abort(403)
-            c.execute('UPDATE sessions SET seen=? WHERE id=?',(g.now,g.sid))
+            if request.endpoint != 'request_feed':  # Background refresh is not activity.
+                c.execute('UPDATE sessions SET seen=? WHERE id=?',(g.now,g.sid))
 
     @web.after_request
     def headers(r):
@@ -140,7 +146,7 @@ def build():
               window.fetch=async (...args)=>{
                 const response=await send(...args);
                 if(response.status===401)location.replace('/login');
-                if(response.ok)until=Date.now()+900000;
+                if(response.ok&&!response.headers.has('X-Background'))until=Date.now()+900000;
                 return response
               };
               function lock(){if(Date.now()>=until)location.replace('/login')}
@@ -161,6 +167,26 @@ def build():
     @web.get('/version')
     def version():
         return {'revision':os.getenv('OUTREACH_REVISION','development')}
+
+    @web.post('/intake/requests')
+    def intake():
+        secret = os.getenv('INTAKE_SECRET','')
+        if len(secret) < 32:
+            return {'error':'Intake is not configured.'},503
+        if (request.content_length or 0) > 262_144:
+            return {'error':'Too large.'},413
+        raw = request.get_data()
+        if len(raw) > 262_144:
+            return {'error':'Too large.'},413
+        stamp = request.headers.get('X-Upkip-Timestamp','')
+        expected = hmac.new(secret.encode(),stamp.encode()+b'.'+raw,hashlib.sha256).hexdigest()
+        fresh = stamp.isascii() and stamp.isdecimal() and len(stamp) < 12 and abs(g.now-int(stamp)) <= 300
+        if not fresh or not hmac.compare_digest(expected.encode(),request.headers.get('X-Upkip-Signature','').encode()):
+            return {'error':'Invalid signature.'},401
+        try:
+            return client_requests.receive(json.loads(raw))
+        except ValueError as exc:
+            return {'error':'Invalid JSON.' if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)) else str(exc)},422
 
     @web.get('/login')
     def signin():
@@ -485,6 +511,10 @@ def build():
             html=html.replace('<!--OWNER-->',(app.ROOT/'mail-settings.html').read_text())
         return html
 
+    @web.get('/api/requests')
+    def request_feed():
+        return {'requests':client_requests.listing()},200,{'X-Background':'1'}
+
     @web.get('/api/state')
     def state():
         config=active_ai()
@@ -496,6 +526,7 @@ def build():
             checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
+        data['requests']=client_requests.listing()
         data['mailboxes']=[]
         for account in smtp_accounts():
             email=account['email']
@@ -510,7 +541,7 @@ def build():
 
     @web.post('/api/<op>')
     def action(op):
-        if g.role=='viewer' or (g.role=='staff' and op not in ('campaign','import','generate','compose')):
+        if g.role=='viewer' or (g.role=='staff' and op not in ('campaign','import','generate','compose','request-status')):
             abort(403)
         if op in ('send','approve','suppress') and not g.fresh:
             return {'error':'Sign in again before this action.'},428
@@ -522,6 +553,8 @@ def build():
                 account=account_for(payload.get('email'))
                 result=app.send(int(payload['id']),account)
                 mark(account['email'],True)
+            elif op=='request-status':
+                result=client_requests.set_handling(payload.get('id'),payload.get('handling'))
             else:
                 result=app.action(request.path,payload,active_ai() if op in ('generate','compose') else None)
                 if op=='compose':

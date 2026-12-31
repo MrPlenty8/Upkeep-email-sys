@@ -109,6 +109,26 @@ The old verify_vps.py script only applies to the legacy access-key deployment.
 Test the secure login using python -m unittest check_secure in an isolated
 environment. Do not run test enrollments against production accounts.
 
+## Client requests from Upkip
+
+Upkip sends each request made on its website to POST /intake/requests. The
+team sees them on the Requests page. Upkip keeps the original request, its
+files, and the quote, order and invoice that follow. This app holds a copy.
+
+Set INTAKE_SECRET in vps.env to the same random value of at least 32
+characters used by Upkip, for example from `openssl rand -hex 32`. Without it
+the endpoint answers 503. Each message is signed with the secret, and messages
+more than five minutes old are refused. Never commit or share the secret.
+
+Requests are kept apart from marketing contacts. Asking for a quote is not
+permission for marketing. The app sends no automatic reply and passes no
+request data to the AI provider. The New, Contacted and Closed status stays
+here and is not sent back to Upkip.
+
+When Upkip erases a client, the copy here is erased too and only the request
+id is kept. Encrypted backups contain client requests, so an erased person
+stays in older backups until those are removed (30 days by default).
+
 ## Carbon UI
 
 The app serves the shared styles, icons and fonts locally from carbon/.

@@ -30,6 +30,10 @@
 <div class="card"><h2>Needs attention</h2><div id="queue"></div></div>
 </div></div>
 </section>
+<section id="requests" hidden>
+<div class="card"><div class="tools"><input type="search" id="requestSearch" placeholder="Search name, email, reference or item" aria-label="Search requests"><select id="requestFilter" aria-label="Request status"><option value="">All statuses</option><option value="new">New</option><option value="contacted">Contacted</option><option value="closed">Closed</option></select></div>
+<p>Sent by clients through the Upkip website. They are not marketing contacts and are never added to campaigns.</p></div>
+<div id="requestRows"></div></section>
 <section id="campaigns" hidden>
 <div class="card"><div class="tools"><input type="search" id="campaignSearch" placeholder="Find a campaign" aria-label="Search campaigns"><select id="campaignSort" aria-label="Campaign order"><option value="new">Newest first</option><option value="name">Name A–Z</option><option value="review">Most awaiting review</option></select></div><div id="campaignRows"></div></div>
 </section>
@@ -73,8 +77,8 @@
 const token='__TOKEN__', $=id=>document.getElementById(id);
 const form=$('campaignForm'),fields=form.elements;
 let state,editing=null,original='',suggestion,previous,stopped=false,running=false,owner=false,writer=false,manager=false;
-const tabs=['overview','campaigns','contacts','review','connections','settings'];
-const titles={overview:'Overview',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
+const tabs=['overview','requests','campaigns','contacts','review','connections','settings'];
+const titles={overview:'Overview',requests:'Requests',campaigns:'Campaigns',contacts:'Contacts',review:'Review & send',connections:'Connections',settings:'Opt-outs',editor:'Template editor'};
 function icon(id){
  const i=document.createElement('i');i.className='ico icon-'+id;i.setAttribute('aria-hidden','true');return i
 }
@@ -147,7 +151,7 @@ function counts(id){return state.messages.filter(m=>!id||m.campaign_id===id).red
 function review(status='',cid=''){$('filter').value=status;$('campaignFilter').value=cid;$('messageSearch').value='';renderMessages();go('review')}
 function overview(){
  const c=counts(),root=$('metrics');root.replaceChildren();
- for(const [id,name,value,fn] of [['contacts','Contacts',state.contacts.length,()=>go('contacts')],['campaigns','Campaigns',state.campaigns.length,()=>go('campaigns')],['review','Awaiting review',c.review,()=>review('review')],['review','Sent',c.sent,()=>review('sent')]]){
+ for(const [id,name,value,fn] of [['requests','New requests',state.requests.filter(r=>r.handling==='new').length,()=>openRequests('new')],['contacts','Contacts',state.contacts.length,()=>go('contacts')],['campaigns','Campaigns',state.campaigns.length,()=>go('campaigns')],['review','Awaiting review',c.review,()=>review('review')],['review','Sent',c.sent,()=>review('sent')]]){
   const b=button(root,'',fn,'card metric'),row=el(b,'span',name,'bar');row.append(icon(name==='Sent'?'sent':id));el(b,'strong',value)
  }
  const recent=$('recent'),activity=$('activity'),queue=$('queue');for(const n of [recent,activity,queue])n.replaceChildren();
@@ -157,6 +161,9 @@ function overview(){
  line(activity,day+' / '+state.limit+' accepted in 24 hours','One delivery per contact across campaigns');
  const sent=state.messages.filter(m=>m.status==='sent').sort((a,b)=>b.sent_at-a.sent_at).slice(0,4);
  for(const m of sent)line(activity,m.email,(m.sender_email||'Previous sender')+' · '+stamp(m.sent_at));
+ const incoming=state.requests.filter(r=>r.handling==='new');
+ for(const r of incoming.slice(0,4))button(line(queue,r.contact.name+' · '+r.ref,summarize(r)),'Open',()=>openRequests('new',r.id));
+ if(incoming.length>4)button(line(queue,'More new requests'),(incoming.length-4)+' →',()=>openRequests('new'));
  for(const [n,status,title] of [[c.uncertain,'uncertain','Check with provider'],[c.review,'review','Review drafts'],[c.approved,'approved','Ready to send']]){
   if(n)button(line(queue,title),String(n)+' →',()=>review(status))
  }
@@ -231,6 +238,52 @@ function campaigns(){
  if(order==='review')list.sort((a,b)=>counts(b.id).review-counts(a.id).review);
  for(const camp of list)campaignLine(root,camp);
  if(!list.length)empty(root,'No matching campaigns.')
+}
+const handlingNames={new:'New',contacted:'Contacted',closed:'Closed'};
+const expanded=new Set();
+function amount(i){return i.quantity+(i.unit?' '+i.unit:'')}
+function summarize(r){
+ const more=r.items.length-1;
+ return amount(r.items[0])+' '+r.items[0].description+(more?' and '+more+' more':'')+', to '+r.destination.city
+}
+function openRequests(status='',id){
+ $('requestSearch').value='';$('requestFilter').value=status;
+ if(id)expanded.add(id);
+ renderRequests();go('requests');
+ if(id)[...$('requestRows').children].find(n=>n.dataset.id===id)?.scrollIntoView({block:'center'})
+}
+function fact(root,name,value){if(value){const p=el(root,'p');el(p,'b',name+': ');p.append(value)}}
+function renderRequests(){
+ const root=$('requestRows'),wanted=$('requestFilter').value;root.replaceChildren();
+ if(!state.requests.length){empty(root,'No requests yet. They appear here when a client sends one from the Upkip website.');return}
+ const list=state.requests.filter(r=>(!wanted||r.handling===wanted)&&matches('requestSearch',r.ref,r.contact.name,r.contact.company,r.contact.email,...r.items.map(i=>i.description)));
+ if(!list.length)empty(root,'No requests match this view.');
+ for(const r of list){
+  const box=el(root,'details'),head=el(box,'summary',r.ref+' · '+r.contact.name+' ');box.dataset.id=r.id;box.open=expanded.has(r.id);
+  box.ontoggle=()=>{if(box.open)expanded.add(r.id);else expanded.delete(r.id)};
+  tag(head,handlingNames[r.handling],r.handling==='new'?'ok':'');
+  el(head,'small',summarize(r)+' · '+stamp(r.received),'block');
+  el(box,'h3','Items');
+  for(const i of r.items)line(box,amount(i)+' · '+i.description,i.specifications);
+  el(box,'h3','Delivery and details');
+  fact(box,'Destination',[r.destination.address,r.destination.city,r.destination.country].filter(Boolean).join(', '));
+  fact(box,'Needed by',r.required_date);fact(box,'Currency',r.currency);fact(box,'Other details',r.details);
+  fact(box,'Files',r.file_count?r.file_count+' (open in Upkip to see them)':'None');
+  el(box,'h3','Client');
+  fact(box,'Name',r.contact.name);fact(box,'Company',r.contact.company);fact(box,'Email',r.contact.email);
+  fact(box,'Phone',r.contact.phone);fact(box,'Prefers',r.contact.preferred_channel);
+  const agreed=[['email','email'],['sms','SMS'],['whatsapp','WhatsApp']].filter(([k])=>r.consent[k]).map(x=>x[1]);
+  fact(box,'Agreed to be contacted by',agreed.join(', ')||'No channel');
+  fact(box,'Marketing',r.consent.marketing?'Agreed':'Not agreed');
+  const actions=el(box,'div',null,'tools');
+  if(r.consent.email){
+   const mail=el(actions,'a','Reply by email','link');
+   mail.href='mailto:'+encodeURIComponent(r.contact.email).replace('%40','@')+'?subject='+encodeURIComponent('Your request '+r.ref)
+  }
+  const upkip=el(actions,'a','Open in Upkip','link');upkip.href=r.admin_url;upkip.target='_blank';upkip.rel='noopener noreferrer';
+  if(writer)for(const [handling,label] of r.handling==='new'?[['contacted','Mark contacted'],['closed','Close']]:r.handling==='contacted'?[['closed','Close']]:[['new','Reopen']])
+   button(actions,label,async()=>{await api('request-status',{id:r.id,handling});await refresh();note(r.ref+' is now '+handlingNames[handling].toLowerCase()+'.')})
+ }
 }
 function matches(id,...values){return values.join(' ').toLowerCase().includes($(id).value.trim().toLowerCase())}
 function contacts(){
@@ -349,11 +402,21 @@ async function refresh(){
   for(const camp of state.campaigns)option(select,camp.id,(id==='target'?'Revise · ':'')+camp.name);
   if([...select.options].some(o=>o.value===value))select.value=value
  }
- $('quickAccess').hidden=state.has_passkey;connections();overview();campaigns();contacts();renderMessages();eligibility();
+ $('quickAccess').hidden=state.has_passkey;connections();overview();renderRequests();campaigns();contacts();renderMessages();eligibility();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }
 $('search').oninput=$('contactSort').onchange=contacts;
+$('requestSearch').oninput=$('requestFilter').onchange=renderRequests;
+// The server does not count this as activity, so an idle person is still signed out.
+setInterval(async()=>{
+ if(document.hidden||!state)return;
+ try{
+  const fresh=(await api('requests')).requests;
+  if(JSON.stringify(fresh)===JSON.stringify(state.requests)||['requestRows','overview'].some(id=>$(id).contains(document.activeElement)))return;
+  state.requests=fresh;renderRequests();overview()
+ }catch{}
+},60000);
 $('campaignSearch').oninput=$('campaignSort').onchange=campaigns;
 $('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=renderMessages;
 $('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Draft with AI'};
