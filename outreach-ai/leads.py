@@ -228,8 +228,8 @@ def judge(plan, pages, config):
 
 
 class Finder:
-    def __init__(self, ai, key, suggest):
-        self.ai, self.key, self.suggest = ai, key, suggest
+    def __init__(self, ai, key, suggest, done=lambda text: None):
+        self.ai, self.key, self.suggest, self.done = ai, key, suggest, done
         self.errors = {}
         init()
 
@@ -339,6 +339,7 @@ class Finder:
             if not c.execute("UPDATE searches SET status='done',queue='[]',note=? WHERE id=? AND status='running'", (note, sid)).rowcount:
                 return
         say('ai', text.strip(), card)
+        self.done(f"Search finished: {found} found for {plan['what']} around {plan['place']}")
 
     def start(self):
         def loop():

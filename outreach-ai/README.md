@@ -163,6 +163,22 @@ email, from an introduction campaign, with a link to say yes. Those who agree
 move to the "Said yes" list and can receive normal campaigns. Laws differ and
 may require consent before any marketing. Take legal advice for your market.
 
+## Discord alerts
+
+Under Connections, paste a webhook from a private Discord channel. New website
+and Upkip requests, sign-ins, failed sign-ins, team changes, campaign changes,
+finished searches, opt-outs and other recorded actions are then posted there
+with the time in UTC. Campaign emails are reported as a count at most every five
+minutes. Client names, phone numbers and full email addresses are left out. The
+webhook is stored encrypted. Notices wait in the database for up to seven days
+when Discord is unavailable, and never delay the app.
+
+## Access
+
+Three people can have access, including the owner. Pending invitations count.
+Change `MAX_PEOPLE` in `secure.py` to alter the limit. Anyone who already had
+access keeps it, so remove extra accounts on the Security page.
+
 ## Client requests from Upkip
 
 Upkip sends each request made on its website to POST /intake/requests. The

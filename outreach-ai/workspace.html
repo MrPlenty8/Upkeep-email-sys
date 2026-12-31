@@ -254,7 +254,19 @@ function setupSearch(){
  const r=line(root,'DeepSeek web search',state.search?'Uses your DeepSeek key. No extra account needed':'Connect a DeepSeek key above to search the whole web. Until then only a small free map is searched');
  tag(r,state.search?'Ready':'Not connected',state.search?'ok':'warn')
 }
+function discordRow(){
+ const root=$('discordRow'),d=state.discord,bad=d.connected&&d.check&&!d.check.ok;root.replaceChildren();
+ const r=line(root,'Activity alerts',bad?d.check.detail:d.connected?'New activity is posted to your channel':'Get a message in Discord for every new activity');
+ tag(r,bad?'Needs attention':d.connected?'Connected':'Not connected',d.connected&&!bad?'ok':'warn');
+ if(!d.connected)return;
+ button(r,'Send test',async()=>{try{await api('discord/test',{});note('Test message sent. Check your Discord channel.')}finally{await refresh()}});
+ button(r,'Disconnect',async()=>{if(!confirm('Stop sending activity to Discord?'))return;await api('discord/remove',{});await refresh();note('Discord disconnected.')})
+}
 function setupMail(){
+ const hook=$('discordForm');
+ hook.onsubmit=async e=>{e.preventDefault();const submit=hook.querySelector('button');submit.disabled=true;
+ try{await api('discord/connect',Object.fromEntries(new FormData(hook)));hook.reset();$('discordNew').open=false;await refresh();note('Discord connected. Check your channel for the test message.')}
+ catch(err){error(err)}finally{submit.disabled=false}};
  bind($('intakeHide'),()=>{$('intakeLines').value='';$('intakeNew').hidden=true});
  bind($('intakeCopy'),async()=>{try{await navigator.clipboard.writeText($('intakeLines').value);note('Copied.')}catch{$('intakeLines').select();note('Copy the highlighted lines.')}});
  const sel=$('mailProvider'),f=$('smtpForm');
@@ -539,7 +551,7 @@ async function refresh(){
   const select=$(id),value=select.value;select.replaceChildren();for(const [v,l] of items)option(select,v,l);
   if(!first&&items.some(i=>i[0]===value))select.value=value
  }
- $('quickAccess').hidden=state.has_passkey;connections();intake();if(owner)setupSearch();overview();renderRequests();campaigns();contacts();await renderMessages();
+ $('quickAccess').hidden=state.has_passkey;connections();intake();if(owner){setupSearch();discordRow()}overview();renderRequests();campaigns();contacts();await renderMessages();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }

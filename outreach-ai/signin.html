@@ -1,6 +1,5 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · Outreach AI</title>
-<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css"><body class="signin"><div class="shell"><a class="product" href="/">Outreach AI</a></div>
-<form id="sign"><small>Workspace access</small><h1>Sign in</h1>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in</title>
+<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css"><body class="signin"><form id="sign"><small>Workspace access</small><h1>Sign in</h1>
 <div __PASSKEY__><button type="button" id="pass">Use a passkey</button>
 <p>Use your fingerprint, face or device PIN.</p>
 <button type="button" class="light" id="alternate">Use access key instead</button></div>
@@ -8,7 +7,7 @@
 <label>Email<input name="email" type="email" autocomplete="username webauthn" required></label>
 <label>Access key<input name="key" type="password" autocomplete="current-password" required></label>
 <details id="setup"><summary>First sign-in · owner setup</summary>
-<label>Setup key from the VPS<input name="setup" type="password" autocomplete="off"></label>
+<label>Setup key<input name="setup" type="password" autocomplete="off"></label>
 <p>Leave the authenticator field empty and select Continue to get your QR code.</p></details>
 <div id="pair" hidden>Scan in your authenticator app.<img alt="Authenticator QR" width="260" id="qr"><div id="seed" style="overflow-wrap:anywhere"></div></div>
 <label id="codeLabel">Authenticator or recovery code<input name="code" placeholder="Six-digit code or recovery code" autocomplete="one-time-code"></label>
@@ -28,7 +27,7 @@ const compatible=window.PublicKeyCredential?.parseCreationOptionsFromJSON && win
 alternate.onclick=()=>{fallback.hidden=!fallback.hidden;alternate.textContent=fallback.hidden?'Use access key instead':'Hide access key form'};
 if(invitation){
  history.replaceState(null,'','/login');
- document.querySelector('h1').textContent='Join Outreach AI';
+ document.querySelector('h1').textContent='Join the workspace';
  fallback.hidden=pass.parentElement.hidden=true;
  byId('join').hidden=false;
  sign.querySelectorAll('#fallback input').forEach(el=>el.disabled=true);
@@ -36,7 +35,7 @@ if(invitation){
 }else if(pairing){
  document.querySelector('h1').textContent='Set up owner access';
  byId('setup').open=true;
- byId('setup').querySelector('p').textContent='Enter both keys from your VPS. You’ll set up your authenticator next.';
+ byId('setup').querySelector('p').textContent='Enter both of your setup keys. You’ll set up your authenticator next.';
  sign.elements.namedItem('setup').required=true;
  byId('codeLabel').hidden=true;
  sign.elements.namedItem('code').disabled=true;
