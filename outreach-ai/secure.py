@@ -39,11 +39,13 @@ def build():
         raise ValueError('One owner required')
     host = os.environ['PUBLIC_HOST']
     origin = 'https://' + host
-    only = os.getenv('OWNER_ONLY') != '0'
+    initial_only = os.getenv('OWNER_ONLY') != '0'
     cipher = Fernet(os.environ['FACTOR_KEY'].encode())
     app.init()
     with app.db() as c:
         c.executescript("""
+        CREATE TABLE IF NOT EXISTS team_policy(id INTEGER PRIMARY KEY CHECK(id=1),only_owner INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS invitations(email TEXT PRIMARY KEY,role TEXT,token_hash TEXT UNIQUE,expires INTEGER);
         CREATE TABLE IF NOT EXISTS mailboxes(email TEXT PRIMARY KEY,sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS connection_checks(name TEXT PRIMARY KEY,ok INTEGER,checked INTEGER,detail TEXT);
         CREATE TABLE IF NOT EXISTS ai_settings(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
@@ -55,6 +57,9 @@ def build():
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
         """)
+        created=c.execute('INSERT OR IGNORE INTO team_policy VALUES(1,?)',(int(initial_only),)).rowcount
+        if created and initial_only:
+            c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
         c.execute("INSERT OR IGNORE INTO users(email,role,keyhash) VALUES(?, 'owner',?)",
                   (owner, json.loads(os.environ['KEY_DIGESTS'])[owner]))
         c.execute('DELETE FROM sessions')
@@ -81,8 +86,11 @@ def build():
         c.execute('INSERT INTO events VALUES(?,?,?,?,?)',
                   (g.now,email or g.email,event,request.remote_addr,g.device))
 
-    def allowed(user):
-        return user and user['active'] and (not only or user['email']==owner)
+    def owner_only(c):
+        return bool(c.execute('SELECT only_owner FROM team_policy WHERE id=1').fetchone()[0])
+
+    def allowed(c,user):
+        return user and user['active'] and (user['email']==owner or not owner_only(c))
 
     @web.before_request
     def gate():
@@ -99,10 +107,12 @@ def build():
         with app.db() as c:
             row = c.execute("""SELECT s.*,u.role,u.active FROM sessions s JOIN users u USING(email)
                 WHERE id=? AND started>? AND seen>?""",(g.sid,g.now-28800,g.now-900)).fetchone()
-            if not allowed(row):
+            if not allowed(c,row):
                 if request.path == '/ai':
                     return redirect('/login?next=ai')
-                if request.path in ('/','/security'):
+                if request.path=='/security':
+                    return redirect('/login?next=security')
+                if request.path=='/':
                     return redirect('/login')
                 abort(401)
             g.email,g.role,g.fresh = row['email'],row['role'],row['verified']>g.now-300
@@ -156,10 +166,11 @@ def build():
     def signin():
         with app.db() as c:
             row = c.execute('SELECT last_step,cred FROM users WHERE email=?',(owner,)).fetchone()
-        pairing = only and not row['last_step']
+            has_key=c.execute('SELECT 1 FROM users WHERE active=1 AND cred IS NOT NULL AND (email=? OR ?=0)',(owner,owner_only(c))).fetchone()
+        pairing = not row['last_step']
         return (page('signin.html')
                 .replace('__PAIRING__', 'true' if pairing else 'false')
-                .replace('__PASSKEY__', '' if not only or row['cred'] else 'hidden'))
+                .replace('__PASSKEY__', '' if has_key else 'hidden'))
 
     def challenge(c,purpose,opt):
         ident = secrets.token_urlsafe()
@@ -176,14 +187,47 @@ def build():
         return dict(expected_challenge=item[0],expected_origin=origin,expected_rp_id=host,
                     require_user_verification=True)
 
+    def registration_options(email):
+        from webauthn.helpers.structs import ResidentKeyRequirement
+        return wa.generate_registration_options(
+            rp_id=host,rp_name='Outreach AI',user_name=email,user_id=hashlib.sha256(email.encode()).digest(),
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.REQUIRED,user_verification=UserVerificationRequirement.REQUIRED))
+
+    def register(c,p,purpose):
+        result=wa.verify_registration_response(credential=p['credential'],**verify(c,purpose))
+        credential=base64.urlsafe_b64encode(result.credential_id).decode().rstrip('=')
+        return credential,result.credential_public_key,result.sign_count
+
+    def accept_invitation(c,op,p):
+        email=p['email'].strip().lower()
+        token_hash=digest(p['invite'])
+        invite=c.execute('SELECT role FROM invitations WHERE email=? AND token_hash=? AND expires>?',
+                         (email,token_hash,g.now)).fetchone()
+        if owner_only(c) or not invite or email==owner:
+            raise ValueError()
+        purpose='invite-'+token_hash
+        if op=='join-options':
+            return challenge(c,purpose,registration_options(email))
+        cred,pub,count=register(c,p,purpose)
+        c.execute('INSERT INTO users(email,role,keyhash,cred,pub,counter) VALUES(?,?,?,?,?,?)',
+                  (email,invite['role'],digest(secrets.token_urlsafe(32)),cred,pub,count))
+        c.execute('DELETE FROM invitations WHERE email=?',(email,))
+        log(c,'Invitation accepted',email)
+        return c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+
     def authenticate(c,op,p):
         if op=='options':
             return challenge(c,'login',wa.generate_authentication_options(
                 rp_id=host,user_verification=UserVerificationRequirement.REQUIRED))
-        if op=='passkey':
+        if op in ('join-options','join'):
+            user=accept_invitation(c,op,p)
+            if op=='join-options':
+                return user
+        elif op=='passkey':
             cred = p['credential']
             user = c.execute('SELECT * FROM users WHERE cred=?',(cred['id'],)).fetchone()
-            if not allowed(user):
+            if not allowed(c,user):
                 raise ValueError()
             result = wa.verify_authentication_response(credential=cred,credential_public_key=user['pub'],
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
@@ -191,7 +235,7 @@ def build():
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
-            if not allowed(user) or not secrets.compare_digest(user['keyhash'],digest(p['key'].strip())):
+            if not allowed(c,user) or not secrets.compare_digest(user['keyhash'],digest(p['key'].strip())):
                 raise ValueError()
             if not user['otp']:
                 if email==owner and not secrets.compare_digest(digest(p.get('setup','').strip()),os.environ['SETUP_HASH']):
@@ -233,7 +277,7 @@ def build():
         if new:
             log(c,'New device or network',email)
             alert('New sign-in',f'{email} · {request.remote_addr} · {g.device}')
-        return {'next':'/security' if not user['last_step'] else '/'}
+        return {'next':'/security' if op=='key' and not user['last_step'] else '/'}
 
     @web.post('/auth/<op>')
     def auth(op):
@@ -253,6 +297,10 @@ def build():
                 log(c,'Failed login','unknown')
                 if n==5:
                     alert('Repeated login failures',request.remote_addr)
+                if op in ('join-options','join'):
+                    return {'error':'Check your invited email and link. Ask the owner for a new link if it expired.'},403
+                if op=='passkey':
+                    return {'error':'Passkey sign-in failed. Try a registered device or use your other sign-in method.'},403
                 return {'error':'Check your credentials. Use a fresh authenticator code.'},403
 
     def active_ai():
@@ -444,6 +492,7 @@ def build():
         owner_view=g.role=='owner' and g.email==owner
         data.update(role=g.role,limit=int(os.getenv('DAILY_LIMIT','50')))
         with app.db() as c:
+            data['has_passkey']=bool(c.execute('SELECT cred FROM users WHERE email=?',(g.email,)).fetchone()[0])
             checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
@@ -498,6 +547,8 @@ def build():
         p=request.get_json()
         with app.db() as c:
             c.execute('BEGIN IMMEDIATE')
+            if not c.execute('SELECT 1 FROM sessions WHERE id=? AND email=?',(g.sid,g.email)).fetchone():
+                abort(401)
             if op=='logout':
                 c.execute('DELETE FROM sessions WHERE id=?',(g.sid,))
                 session.clear()
@@ -509,8 +560,9 @@ def build():
                 where = '' if not scope else ' WHERE email=?'
                 def rows(sql):
                     return [dict(r) for r in c.execute(sql,scope)]
-                return dict(current=g.sid,owner=g.role=='owner',only=only,
-                    accounts=rows('SELECT email,role,active,cred IS NOT NULL AS passkey FROM users'+where),
+                return dict(current=g.sid,owner=g.role=='owner',only=owner_only(c),email=g.email,
+                    invitations=rows('SELECT email,role,expires FROM invitations') if g.role=='owner' else [],
+                    accounts=rows('SELECT email,role,active,cred IS NOT NULL AS passkey,last_step>0 AS fallback FROM users'+where),
                     sessions=rows('SELECT id,email,ip,device,seen FROM sessions'+where),
                     events=rows('SELECT * FROM events'+where+' ORDER BY rowid DESC LIMIT 100'))
             if not g.fresh:
@@ -518,19 +570,16 @@ def build():
             result={}
             target=p.get('email','').lower().strip()
             if op=='register':
-                from webauthn.helpers.structs import ResidentKeyRequirement
-                return challenge(c,g.sid,wa.generate_registration_options(
-                    rp_id=host,rp_name='Outreach AI',user_name=g.email,user_id=hashlib.sha256(g.email.encode()).digest(),
-                    authenticator_selection=AuthenticatorSelectionCriteria(
-                        resident_key=ResidentKeyRequirement.REQUIRED,user_verification=UserVerificationRequirement.REQUIRED)))
+                return challenge(c,g.sid,registration_options(g.email))
+            if op in ('codes','remove-passkey') and not c.execute(
+                    'SELECT last_step FROM users WHERE email=?',(g.email,)).fetchone()[0]:
+                abort(403)
             if op=='finish':
                 try:
-                    registration=wa.verify_registration_response(credential=p['credential'],**verify(c,g.sid))
+                    cred,pub,count=register(c,p,g.sid)
                 except Exception:
                     abort(403)
-                c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',
-                          (base64.urlsafe_b64encode(registration.credential_id).decode().rstrip("="),registration.credential_public_key,
-                           registration.sign_count,g.email))
+                c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',(cred,pub,count,g.email))
             elif op=='codes':
                 codes=[secrets.token_hex(10) for _ in range(8)]
                 c.execute('UPDATE users SET recovery=? WHERE email=?',(json.dumps(list(map(digest,codes))),g.email))
@@ -546,21 +595,36 @@ def build():
                     c.execute('DELETE FROM sessions WHERE email=?',(g.email,))
                 session.clear()
                 result={'next':'/login'}
-            elif g.role=='owner' and not only and target!=owner and app.EMAIL.fullmatch(target):
-                if op in ('invite','reset'):
-                    key=secrets.token_urlsafe(32)
-                    if op=='invite' and p['role'] in ('manager','staff','viewer'):
-                        c.execute('INSERT INTO users(email,role,keyhash) VALUES(?,?,?)',(target,p['role'],digest(key)))
-                    elif op=='reset':
-                        c.execute("UPDATE users SET keyhash=?,otp=NULL,last_step=0,recovery='[]',cred=NULL,pub=NULL WHERE email=?",
-                                  (digest(key),target))
-                    else:
+            elif op=='owner-only':
+                require_owner()
+                c.execute('UPDATE team_policy SET only_owner=1')
+                c.execute('DELETE FROM invitations')
+                c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
+                c.execute('DELETE FROM sessions WHERE email<>?',(owner,))
+            elif g.role=='owner' and g.email==owner and target!=owner and app.EMAIL.fullmatch(target):
+                if op=='invite':
+                    if owner_only(c) and p.get('enable_team') is not True:
                         abort(403)
-                    result={'secret':key}
+                    if p.get('role') not in ('admin','staff','viewer') or len(target)>254:
+                        abort(403)
+                    if c.execute('SELECT 1 FROM users WHERE email=?',(target,)).fetchone():
+                        return {'error':'Account already exists. Manage it in Accounts.'},409
+                    c.execute('UPDATE team_policy SET only_owner=0')
+                    key=secrets.token_urlsafe(32)
+                    c.execute('INSERT OR REPLACE INTO invitations VALUES(?,?,?,?)',
+                              (target,p['role'],digest(key),g.now+86400))
+                    result={'secret':origin+'/login#invite='+key}
+                elif op=='cancel':
+                    c.execute('DELETE FROM invitations WHERE email=?',(target,))
                 elif op in ('suspend','enable'):
+                    if op=='enable' and owner_only(c):
+                        if p.get('enable_team') is not True:
+                            abort(403)
+                        c.execute('UPDATE team_policy SET only_owner=0')
                     c.execute('UPDATE users SET active=? WHERE email=?',(op=='enable',target))
                 elif op=='remove':
                     c.execute('DELETE FROM users WHERE email=?',(target,))
+                    c.execute('DELETE FROM invitations WHERE email=?',(target,))
                 else:
                     abort(403)
                 c.execute('DELETE FROM sessions WHERE email=?',(target,))

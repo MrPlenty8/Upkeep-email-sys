@@ -1,11 +1,25 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Security · Outreach AI</title>
 <link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css">
 <body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
-<section><h2>Sign-in methods</h2>Save recovery codes offline. You need your access key with each code. Creating new codes invalidates previous ones.
-<div><button id="codesBtn">Generate recovery codes</button><button id="addBtn">Add or replace passkey</button><button id="delBtn">Remove passkey</button></div>
+<section id="team"><h2>Team access</h2>
+<div id="adminTools" hidden>
+<p>Invite only people you trust. Everyone can read contacts and messages. Only you manage accounts and connection credentials.</p>
+<form id="invite">
+<div class="grid"><label>Email address<input name="email" type="email" required maxlength="254" placeholder="teammate@example.com"></label>
+<label>Access<select name="role"><option value="viewer">Viewer · read only</option><option value="staff">Staff · contacts and drafts</option><option value="admin">Admin · approve and send too</option></select></label></div>
+<button>Create invitation link</button>
+</form>
+<div hidden id="share"><p id="shareText"></p><input id="inviteLink" readonly aria-label="Private invitation link">
+<button id="copyLink">Copy link</button><button id="hideLink" class="light">Hide link</button></div>
+<div id="pending"></div>
+</div>
+<div id="accounts"></div>
+<button hidden class="danger" id="privateBtn">Return to owner only</button>
+</section>
+<section><h2>Sign-in methods</h2><p id="method"></p>
+<div><button id="addBtn">Set up passkey</button><button id="codesBtn">Generate recovery codes</button><button id="delBtn">Remove passkey</button></div>
 <pre id="secret"></pre><button hidden id="hideBtn">Hide secret</button>
-<p>Sessions expire after 15 minutes of inactivity. Sign in again before sensitive changes if more than five minutes have passed.</p><a href="/login">Verify again</a></section>
-<section><h2>Accounts</h2><div id="accounts"></div><form hidden id="invite"><input name="email" type="email" placeholder="Email" required><select name="role"><option>viewer</option><option>staff</option><option>manager</option></select><button>Create invitation key</button></form></section>
+<p>Sessions expire after 15 minutes of inactivity. Sign in again before sensitive changes if more than five minutes have passed.</p><a href="/login?next=security">Verify again</a></section>
 <section><h2>Active sessions</h2><div id="sessions"></div></section>
 <section><h2>Recent activity · UTC</h2><div id="eventsList"></div></section>
 </main><script>
@@ -13,28 +27,56 @@ const $=id=>document.getElementById(id),date=t=>new Date(t*1000).toISOString().s
 async function api(op,data={}){
  const r=await fetch('/security/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':'__TOKEN__'},body:JSON.stringify(data)});
  if(r.status===401)location.replace('/login');
- const j=await r.json();if(!r.ok)throw Error(j.error);
+ const j=await r.json();if(r.status===428)throw Error('Sign in again using Verify again under Sign-in methods, then retry.');if(!r.ok)throw Error(j.error);
  if(j.next)location.replace(j.next);return j
 }
 function row(id,text){const p=document.createElement('p');p.textContent=text;$(id).append(p);return p}
 function button(p,name,op,data){const b=document.createElement('button');b.textContent=name;b.onclick=()=>run(op,data);p.append(b)}
 async function load(){
  const j=await api('list');for(const id of ['accounts','sessions','eventsList'])$(id).replaceChildren();
- $('invite').hidden=j.only||!j.owner;if(j.only)row('accounts','Owner only · Invitations disabled');
- for(const a of j.accounts){const p=row('accounts',a.email+' · '+a.role+(a.passkey?' · Passkey registered':' · No passkey'));
- if(j.owner&&!j.only&&a.role!=='owner')for(const op of [a.active?'suspend':'enable','reset','remove'])button(p,op,op,{email:a.email})}
+ $('adminTools').hidden=!j.owner;$('privateBtn').hidden=!j.owner||j.only;
+ $('pending').replaceChildren();
+ if(j.only)row('accounts','Only the owner has access. Your first invitation will enable team access.');
+ for(const invite of j.invitations){
+   const p=row('pending',invite.email+' · '+invite.role+' · '+(invite.expires<Date.now()/1000?'Expired':'Pending until '+date(invite.expires)+' UTC'));
+   button(p,'New link','invite',invite);button(p,'Cancel invitation','cancel',invite)
+ }
+ for(const a of j.accounts){
+   const p=row('accounts',a.email+' · '+a.role+(a.active?'':' · Suspended')+(a.passkey?' · Passkey registered':' · No passkey'));
+   if(a.email===j.email){
+     $('codesBtn').hidden=!a.fallback;$('delBtn').hidden=!a.fallback||!a.passkey;
+     $('addBtn').textContent=a.passkey?'Replace passkey':'Set up passkey';
+     $('method').textContent=a.fallback?'Your access key and authenticator remain available. Store recovery codes offline.':'Use your passkey to sign in. If you lose access, ask the owner to remove and reinvite you.'
+   }
+   if(j.owner&&a.role!=='owner')for(const op of [a.active?'suspend':'enable','remove'])button(p,op,op,{email:a.email})
+ }
  for(const s of j.sessions){const p=row('sessions',s.email+' · '+s.ip+' · '+date(s.seen)+' · '+s.device);if(j.current!==s.id)button(p,'Revoke','revoke',{id:s.id});else p.append(' · This session')}
  for(const e of j.events)row('eventsList',[date(e.ts),e.email,e.event,e.ip,e.device].join(' · '))
 }
 async function run(op,data={}){
  try{
- if(op!=='logout'&&!confirm('Confirm '+op+'?'))return;
+ const prompt=op==='owner-only'?'Suspend all other accounts, sign them out and cancel all invitations?':
+ op==='invite'?'Create a private '+data.role+' invitation for '+data.email+'? This enables team access and replaces any pending link for this email.':
+ op==='register'?'Create a passkey on this device? This replaces any previous passkey for this account.':
+ 'Confirm '+op+' '+(data.email||'')+'?';
+ if(op!=='logout'&&!confirm(prompt))return;
+ if(op==='invite'||op==='enable')data.enable_team=true;
+ $('hideLink').click();
  let j=await api(op,data);
  if(op==='register'){const cred=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(j)});j=await api('finish',{credential:cred.toJSON()})}
  if(j.next)return;
+ if(op==='invite'){
+  $('share').hidden=false;$('inviteLink').value=j.secret;
+  $('shareText').textContent='Share this single-use link privately with '+data.email+' only. It expires in 24 hours. Anyone with the link and invited email can enroll.';
+  $('invite').reset();$('msg').textContent='Invitation created. No email was sent.';
+  await load();$('share').scrollIntoView({block:'center'});return
+ }
  $('secret').textContent=j.secret||'';$('hideBtn').hidden=!j.secret;$('msg').textContent=j.secret?'Save the secret shown below now. It will only be shown once.':'Updated';await load()
  }catch(e){$('msg').textContent=e.message}
 }
+$('hideLink').onclick=()=>{$('share').hidden=true;$('inviteLink').value=''};
+$('copyLink').onclick=async()=>{try{await navigator.clipboard.writeText($('inviteLink').value);$('msg').textContent='Link copied.'}catch{$('inviteLink').select();$('msg').textContent='Copy the highlighted link.'}};
+$('privateBtn').onclick=()=>run('owner-only');
 $('hideBtn').onclick=()=>{$('secret').textContent='';$('hideBtn').hidden=true};
 $('invite').onsubmit=e=>{e.preventDefault();run('invite',Object.fromEntries(new FormData(e.target)))};
 for(const [id,op] of Object.entries({exit:'logout',all:'all',codes:'codes',add:'register',del:'remove-passkey'}))$(id+'Btn').onclick=()=>run(op);

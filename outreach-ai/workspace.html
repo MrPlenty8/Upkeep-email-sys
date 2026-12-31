@@ -10,7 +10,10 @@
 <header class="bar"><div><div class="over" id="date"></div><h1 id="title">Overview</h1></div>
 <div class="row"><button class="light" id="refresh">Refresh</button><button class="write" id="create">New campaign</button></div></header>
 <div id="notice" role="status" class="ok"><span id="feedback">Loading workspace…</span><a href="/login" id="verify" hidden>Sign in again</a><button id="close" aria-label="Dismiss">×</button></div>
-<section id="overview"><div id="metrics" class="metrics"></div>
+<section id="overview">
+<div class="card bar" id="quickAccess" hidden>
+<div><b>Sign in with your device next time</b><br><small>Use your face, fingerprint or device PIN. Your existing sign-in stays available.</small></div>
+<button id="quickKey">Set up passkey</button></div><div id="metrics" class="metrics"></div>
 <div class="card prompt write">
 <div class="bar"><h2><i class="ico icon-ai"></i>Ask Outreach AI</h2><small id="aiSummary"></small></div>
 <textarea id="request" aria-label="Describe your campaign" maxlength="2500" placeholder="Write a short introduction for local retailers. Keep it friendly and ask for a 15-minute call."></textarea>
@@ -126,10 +129,13 @@ function navigate(){
 }
 function go(id){location.hash=id;navigate()}
 function mount(){
- owner=!!$('smtpForm');manager=['owner','manager'].includes(state.role);writer=manager||state.role==='staff';
+ owner=!!$('smtpForm');manager=['owner','manager','admin'].includes(state.role);writer=manager||state.role==='staff';
  for(const id of tabs){
   if(id==='connections'&&!owner)continue;
   const a=el($('nav'),'a',titles[id]);a.href='#'+id;a.prepend(icon(id))
+ }
+ if(owner){
+  const a=el($('nav'),'a','Team access');a.href='/security#team';a.prepend(icon('security'))
  }
  $('role').textContent=state.role;$('date').textContent=new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'});
  for(const n of document.querySelectorAll('.write'))n.hidden=!writer;
@@ -343,7 +349,7 @@ async function refresh(){
   for(const camp of state.campaigns)option(select,camp.id,(id==='target'?'Revise · ':'')+camp.name);
   if([...select.options].some(o=>o.value===value))select.value=value
  }
- connections();overview();campaigns();contacts();renderMessages();eligibility();
+ $('quickAccess').hidden=state.has_passkey;connections();overview();campaigns();contacts();renderMessages();eligibility();
  $('suppression').replaceChildren();for(const s of state.suppression)line($('suppression'),s.email);
  if(!state.suppression.length)empty($('suppression'),'No suppressed addresses.')
 }
@@ -353,5 +359,12 @@ $('messageSearch').oninput=$('filter').onchange=$('campaignFilter').onchange=ren
 $('target').onchange=()=>{$('ask').textContent=$('target').value?'Revise with AI':'Draft with AI'};
 $('close').onclick=()=>note();
 $('logout').onclick=async e=>{e.preventDefault();try{await api('../security/logout',{});location.replace('/login')}catch(err){error(err)}};
+bind($('quickKey'),async()=>{
+ if(!window.PublicKeyCredential?.parseCreationOptionsFromJSON)throw Error('Use an updated browser to enroll a passkey.');
+ const options=await api('../security/register',{});
+ const key=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(options)});
+ await api('../security/finish',{credential:key.toJSON()});
+ await refresh();note('Passkey saved. Next time, choose Use a passkey.')
+});
 bind($('refresh'),refresh);refresh().catch(error)
 </script></html>

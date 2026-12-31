@@ -71,7 +71,7 @@ The hosted tests use temporary data and simulated Cloudflare signing keys.
 ## VPS owner access
 
 The VPS uses vps.yaml, one Gunicorn worker and an HTTPS Traefik route.
-OWNER_ONLY=1 prevents other accounts and disables invitation and reset controls.
+OWNER_ONLY=1 starts a new database in owner-only mode. Team access changes persist in SQLite.
 Use a private VPS terminal as root and run the following for initial pairing.
 
     cd /opt/upkeep-outreach
@@ -84,8 +84,14 @@ offline. Access key plus a recovery code works once per code. For passkeys
 use the current HTTPS hostname and a recent browser. Enroll again after a
 hostname change using the key and authenticator. Never share these secrets.
 
-Only a VPS administrator can opt into additional users by setting OWNER_ONLY
-to "0" in vps.yaml and recreating the service. Invite keys are shown once.
+The owner can create individual passkey invitations under Security → Team access.
+Each private link is shown once, expires after 24 hours and must be delivered
+privately to the intended recipient. The app checks the invited address but
+does not independently verify mailbox ownership. Reissuing cancels the old link.
+Admins can approve and send emails. Staff can import contacts and create drafts.
+Viewers can read the workspace. Only the owner manages access and integrations.
+Returning to owner-only mode suspends other users, signs them out and cancels
+pending invitations. Remove and reinvite a member to recover a lost passkey.
 Editors in the legacy deployment are not transferred. The secure deployment
 requires one EDITORS address for the owner. Keep vps.env and all keys private.
 To confirm a fresh sign-in before sensitive changes, use Verify again.
