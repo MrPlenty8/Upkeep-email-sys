@@ -1,0 +1,48 @@
+name: Outreach tests and VPS release
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the application image
+        run: docker build --build-arg OUTREACH_REVISION="$GITHUB_SHA" -t outreach-ci outreach-ai
+      - name: Test the image with isolated data and no network
+        run: bash ops/test-image outreach-ci
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: outreach-vps-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Publish tested main revision for VPS pickup
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipped superseded commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/release/vps"
+          echo "Published $GITHUB_SHA for pickup. Check the live /version endpoint to verify deployment." >> "$GITHUB_STEP_SUMMARY"
