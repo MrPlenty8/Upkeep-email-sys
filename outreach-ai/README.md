@@ -84,16 +84,12 @@ offline. Access key plus a recovery code works once per code. For passkeys
 use the current HTTPS hostname and a recent browser. Enroll again after a
 hostname change using the key and authenticator. Never share these secrets.
 
-Any owner can create individual passkey invitations under Security → Team access.
-Each private link is shown once, expires after 24 hours and must be delivered
-privately to the intended recipient. The app checks the invited address but
-does not independently verify mailbox ownership. Reissuing cancels the old link.
-Everyone is an owner and can see and control everything, including accounts and
-connections. Existing members and pending invitations become owners on upgrade.
-The EDITORS account cannot be suspended or removed, so access can always be
-recovered from the VPS. All owners are emailed when a campaign finishes or
-pauses itself. Send a new invitation to recover a lost passkey.
-Remove all of their passkeys first by removing the member if a device was stolen.
+People are added by name under Security → Team access, as described in Access.
+Everyone can see and control everything, including accounts and connections.
+Separate accounts from earlier versions keep working. Email invitations that were
+still open stop working on upgrade. The EDITORS account cannot be suspended or
+removed, so access can always be recovered from the VPS. If a device is lost or
+stolen, remove that person and create a new link for them.
 Editors in the legacy deployment are not transferred. The secure deployment
 requires one EDITORS address for the owner. Keep vps.env and all keys private.
 To confirm a fresh sign-in before sensitive changes, use Verify again.
@@ -142,7 +138,7 @@ mailbox and add those addresses to Opt-outs.
 Run exactly one app process per database, otherwise campaigns run twice.
 
 Sessions last 12 hours, or 4 hours without activity. Each person can register
-several devices. A new invitation to an existing member adds a device.
+several devices. Another link with the same name adds a device.
 
 ## AI chat and finding businesses
 
@@ -181,7 +177,13 @@ the empty app can be deleted in GitHub under Developer settings.
 
 ## Access
 
-Three people can have access, including the owner. Pending invitations count.
+Everyone shares the owner's account, and each person has their own named passkey,
+so there is no shared password. Under Team access, type a name and send that person
+the link. It works once and for 24 hours. They then sign in with a fingerprint,
+face or PIN. Removing a person signs them out at once and leaves the others alone.
+Only the owner can use the access key, recovery codes and authenticator.
+
+Three people can have access, including the owner. Open links count.
 Change `MAX_PEOPLE` in `secure.py` to alter the limit. Anyone who already had
 access keeps it, so remove extra accounts on the Security page.
 

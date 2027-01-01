@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in</title>
-<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css"><body class="signin"><form id="sign"><small>Workspace access</small><h1>Sign in</h1>
-<div __PASSKEY__><button type="button" id="pass">Use a passkey</button>
+<link rel="stylesheet" href="/carbon/system.css"><link rel="stylesheet" href="/carbon/ui.css"><body class="signin"><form id="sign"><h1>Sign in</h1>
+<div __PASSKEY__><button type="button" id="pass">Sign in</button>
 <p>Use your fingerprint, face or device PIN.</p>
 <button type="button" class="light" id="alternate">Use access key instead</button></div>
 <div id="fallback">
@@ -12,10 +12,8 @@
 <div id="pair" hidden>Scan in your authenticator app.<img alt="Authenticator QR" width="260" id="qr"><div id="seed" style="overflow-wrap:anywhere"></div></div>
 <label id="codeLabel">Authenticator or recovery code<input name="code" placeholder="Six-digit code or recovery code" autocomplete="one-time-code"></label>
 <button id="submitBtn">Continue</button></div>
-<div id="join" hidden><p>Enter the email address that was invited. Your device will ask you to create a passkey.</p>
-<label>Invited email<input type="email" id="invited" autocomplete="email"></label>
-<button type="button" id="accept">Create passkey and sign in</button>
-<p><a href="/login">Return to sign in</a></p></div>
+<div id="join" hidden><p>Your device will ask for your fingerprint, face or PIN, and save it for next time. There is no password.</p>
+<button type="button" id="accept">Continue</button></div>
 <p role="alert" id="msg"></p></form>
 <script>
 const pairing=__PAIRING__;
@@ -27,11 +25,11 @@ const compatible=window.PublicKeyCredential?.parseCreationOptionsFromJSON && win
 alternate.onclick=()=>{fallback.hidden=!fallback.hidden;alternate.textContent=fallback.hidden?'Use access key instead':'Hide access key form'};
 if(invitation){
  history.replaceState(null,'','/login');
- document.querySelector('h1').textContent='Join the workspace';
+ document.querySelector('h1').textContent='Set up your sign-in';
  fallback.hidden=pass.parentElement.hidden=true;
  byId('join').hidden=false;
  sign.querySelectorAll('#fallback input').forEach(el=>el.disabled=true);
- if(!compatible)msg.textContent='Open your invitation in a current Safari, Chrome or Edge browser to use a passkey.';
+ if(!compatible)msg.textContent='Open this link in a current Safari, Chrome or Edge browser to use a passkey.';
 }else if(pairing){
  document.querySelector('h1').textContent='Set up owner access';
  byId('setup').open=true;
@@ -56,15 +54,14 @@ async function auth(op,data){
  return j
 }
 byId('accept').onclick=async()=>{
- const input=byId('invited'),btn=byId('accept');
- input.required=true;if(!input.reportValidity())return;
+ const btn=byId('accept');
  btn.disabled=true;msg.textContent='';
  try{
-  const data={invite:invitation,email:input.value.trim()};
+  const data={invite:invitation};
   const challenge=await auth('join-options',data);
   const credential=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(challenge)});
   await auth('join',{...data,credential:credential.toJSON()})
- }catch(e){msg.textContent=e.name==='NotAllowedError'?'Passkey setup cancelled. Try again on this device.':e.message}
+ }catch(e){msg.textContent=e.name==='NotAllowedError'?'Setup was cancelled. Select Continue to try again.':e.message}
  finally{btn.disabled=false}
 };
 sign.onsubmit=async e=>{e.preventDefault();if(invitation){byId('accept').click();return}try{
@@ -81,6 +78,6 @@ pass.onclick=async()=>{pass.disabled=true;msg.textContent='';try{
  const options=await auth('options',{});
  const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)});
  await auth('passkey',{credential:credential.toJSON()})
-}catch(e){msg.textContent=e.name==='NotAllowedError'?'No passkey selected. Try again or use your access key.':e.message}
+}catch(e){msg.textContent=e.name==='NotAllowedError'?'Sign-in was cancelled. Try again.':e.message}
  finally{pass.disabled=false}};
 </script></html>

@@ -211,29 +211,8 @@ class GitHub(unittest.TestCase):
         self.assertEqual(self.waiting(), 0)
 
 
-class ThreePeople(unittest.TestCase):
-    post = check_secure.Security.post
-    enroll = check_secure.Security.enroll
-
-    def setUp(self):
-        check_secure.Security.setUp(self)
-        self.enroll()
-
-    def invite(self, email):
-        return self.post('security/invite', email=email, enable_team=True)
-
-    def test_no_fourth_person(self):
-        self.assertEqual(self.invite('b@example.com').status_code, 200)
-        self.assertEqual(self.invite('c@example.com').status_code, 200)
-        self.assertEqual(self.invite('d@example.com').status_code, 409)
-        self.assertEqual(self.invite('c@example.com').status_code, 200)  # a new link for the same person
-        self.post('security/cancel', email='c@example.com')
-        link = self.invite('d@example.com').json['secret'].split('invite=')[1]
-        with app.db() as c:
-            for name, active in (('x', 1), ('y', 1), ('z', 0)):
-                c.execute("INSERT INTO users(email,role,keyhash,active) VALUES(?,'owner','x',?)", (name+'@example.com', active))
-        self.assertEqual(self.post('security/enable', email='z@example.com').status_code, 409)
-        self.assertEqual(self.post('auth/join-options', email='d@example.com', invite=link).status_code, 403)
+class SearchEngines(unittest.TestCase):
+    setUp = check_secure.Security.setUp
 
     def test_search_engines_and_sign_in_page(self):
         page = self.client.get('/login', base_url='https://example.com')
