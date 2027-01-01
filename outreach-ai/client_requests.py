@@ -42,22 +42,25 @@ def clean(data):
     files = data.get('file_count', 0)
     if type(files) is not int or not 0 <= files <= 100:
         raise ValueError('Invalid file_count.')
-    email = text(person, 'email', 254, True).lower()
-    if not app.EMAIL.fullmatch(email):
+    email = text(person, 'email', 254).lower()
+    phone = text(person, 'phone', 40)
+    if email and not app.EMAIL.fullmatch(email):
         raise ValueError('Invalid email.')
+    if not email and not phone:
+        raise ValueError('Add an email address or phone number.')
     link = text(data, 'admin_url', 500, True)
     if urlsplit(link).scheme not in ('https', 'http'):
         raise ValueError('Invalid admin_url.')
     return {
         'ref': text(data, 'ref', 40, True), 'submitted_at': text(data, 'submitted_at', 40, True),
         'contact': {'name': text(person, 'name', 200, True), 'company': text(person, 'company', 200), 'email': email,
-                    'phone': text(person, 'phone', 20), 'preferred_channel': text(person, 'preferred_channel', 20)},
+                    'phone': phone, 'preferred_channel': text(person, 'preferred_channel', 20)},
         'consent': {k: consent.get(k) is True for k in ('email', 'sms', 'whatsapp', 'marketing')},
         'destination': {'city': text(place, 'city', 120, True), 'country': text(place, 'country', 80),
                         'address': text(place, 'address', 5000)},
         'required_date': text(data, 'required_date', 10), 'currency': text(data, 'currency', 3),
         'details': text(data, 'details', 5000),
-        'items': [{'description': text(i, 'description', 500, True), 'quantity': text(i, 'quantity', 30, True),
+        'items': [{'description': text(i, 'description', 500, True), 'quantity': text(i, 'quantity', 32, True),
                    'unit': text(i, 'unit', 40), 'specifications': text(i, 'specifications', 5000)} for i in items],
         'file_count': files, 'admin_url': link,
     }
@@ -76,11 +79,23 @@ def receive(message):
         return {'deleted': True}, 200
     if kind != 'request.created':
         raise ValueError('Unknown type.')
+    if message.get('schema_version', 1) != 1:
+        raise ValueError('Unsupported schema_version.')
     details = clean(data)
+    canonical = json.dumps(details, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
     with app.db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        previous = c.execute('SELECT payload,deleted FROM client_requests WHERE id=?', (key,)).fetchone()
+        if previous:
+            if previous['deleted']:
+                return {'accepted': False, 'error': 'Request was deleted.', 'id': key}, 410
+            old = json.dumps(json.loads(previous['payload']), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+            if old != canonical:
+                return {'accepted': False, 'error': 'Request ID already has different contents.', 'id': key}, 409
+            return {'accepted': True, 'duplicate': True, 'id': key, 'ref': details['ref']}, 200
         added = c.execute('INSERT OR IGNORE INTO client_requests(id,ref,received,payload) VALUES(?,?,?,?)',
-                          (key, details['ref'], int(time.time()), json.dumps(details))).rowcount
-    return {'accepted': True, 'duplicate': not added}, 201 if added else 200
+                          (key, details['ref'], int(time.time()), canonical)).rowcount
+    return {'accepted': True, 'duplicate': not added, 'id': key, 'ref': details['ref']}, 201 if added else 200
 
 
 def from_website(form):

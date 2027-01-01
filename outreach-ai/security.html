@@ -3,9 +3,10 @@
 <body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
 <section id="team"><h2>Team access</h2>
 <div id="adminTools" hidden>
-<p>Everyone shares this account and can see and control everything, so add only people you fully trust. Three people can have access, including you. Each person opens their link once, then signs in with a fingerprint, face or PIN. Create another link with the same name to add a second device.</p>
+<p>Each staff member uses their own named passkey. Read-only staff can view enquiries; operations staff can also update enquiry handling. Only the main owner controls settings, campaigns, integrations and team access. Create another link with the same name to add a device without changing their role.</p>
 <form id="invite">
 <div class="grid"><label>Their name<input name="name" required maxlength="40" autocomplete="off"></label>
+<label>Access<select name="role"><option value="readonly">Read-only enquiries</option><option value="operations">Operations enquiries</option></select></label>
 </div>
 <button>Create sign-in link</button>
 </form>
@@ -15,7 +16,7 @@
 </div>
 <div id="accounts"></div>
 </section>
-<section id="password"><h2>Shared password</h2><p id="sharedText"></p>
+<section id="password" hidden><h2>Shared password</h2><p id="sharedText"></p>
 <div><button id="newBtn">Create new password</button><button id="offBtn">Turn off password</button></div></section>
 <section><h2>Sign-in methods</h2><p id="method"></p>
 <div><button id="addBtn">Set up passkey</button><button id="codesBtn">Generate recovery codes</button><button id="delBtn">Remove all passkeys</button></div>
@@ -43,9 +44,10 @@ async function load(){
    const p=row('pending',name+' · '+(expires<Date.now()/1000?'Link expired':'Link waiting until '+date(expires)+' UTC'));
    button(p,'New link','invite',{name});button(p,'Cancel link','cancel',{name})
  }
- for(const {name,devices} of j.people){
-   const p=row('accounts',name+(name===j.person?' (you)':'')+' · '+devices+(devices===1?' device':' devices'));
+ for(const {name,devices,role} of j.people){
+   const p=row('accounts',name+(name===j.person?' (you)':'')+' · '+role+' · '+devices+(devices===1?' device':' devices'));
    button(p,'Add device','invite',{name});if(name!==j.person)button(p,'Remove','remove-person',{name})
+   button(p,role==='operations'?'Make read-only':'Allow operations','staff-role',{name,role:role==='operations'?'readonly':'operations'});
  }
  for(const a of j.accounts){
    const p=row('accounts',a.email+(a.active?'':' · Suspended')+(a.passkey?' · Passkey registered':' · No passkey'));
@@ -61,7 +63,7 @@ async function load(){
 }
 async function run(op,data={}){
  try{
- const prompt=op==='invite'?'Create a sign-in link for '+data.name+'? They will be able to see and control everything.':
+ const prompt=op==='invite'?'Create an individual sign-in link for '+data.name+'? New staff receive '+(data.role||'readonly')+' access. Existing staff keep their role.':
  op==='new-password'?'Create a new shared password? The old one stops working.':
  op==='password-off'?'Turn off the shared password? Everyone using it is signed out.':
  op==='remove-person'?'Remove '+data.name+'? They are signed out at once and cannot sign in again.':

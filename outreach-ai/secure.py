@@ -94,8 +94,8 @@ def build():
             c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
         c.execute("INSERT OR IGNORE INTO users(email,role,keyhash) VALUES(?, 'owner',?)",
                   (owner, json.loads(os.environ['KEY_DIGESTS'])[owner]))
-        # Everyone in the workspace is an owner with the same access.
-        c.execute("UPDATE users SET role='owner'")
+        import staff_permissions
+        staff_permissions.migrate(c, owner)
         c.execute('DELETE FROM invitations')  # replaced by links
         c.execute('INSERT OR IGNORE INTO passkeys(cred,email,pub,counter) SELECT cred,email,pub,counter FROM users WHERE cred IS NOT NULL')
         c.execute('DELETE FROM sessions')
@@ -181,11 +181,17 @@ def build():
                 abort(401)
             g.person = row['person']
             g.email,g.role,g.fresh = row['email'],row['role'],row['verified']>g.now-300
+            g.role = staff_permissions.effective(c, owner, g.email, g.person, g.role)
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
                 abort(403)
             if request.endpoint not in ('progress','request_feed','chat_feed'):  # Polling is not activity.
                 c.execute('UPDATE sessions SET seen=? WHERE id=?',(g.now,g.sid))
+        if g.role != 'owner':
+            safe = ('dashboard', 'request_feed', 'state', 'security', 'manage')
+            if request.endpoint not in safe and not (request.endpoint == 'action' and
+                    request.view_args.get('op') == 'request-status' and g.role == 'operations'):
+                abort(403)
 
     @web.after_request
     def headers(r):
@@ -383,7 +389,7 @@ def build():
     def accept_link(c,op,p):
         """A single-use link adds one named person, or another device of theirs, to the main account."""
         token_hash=digest(p['invite'])
-        link=c.execute('SELECT name FROM links WHERE token_hash=? AND expires>?',(token_hash,g.now)).fetchone()
+        link=c.execute("SELECT l.name,COALESCE(r.role,'readonly') AS role FROM links l LEFT JOIN staff_link_roles r USING(token_hash) WHERE l.token_hash=? AND l.expires>?",(token_hash,g.now)).fetchone()
         if not link or seats(c,'name:'+link['name'])>=MAX_PEOPLE:
             raise ValueError()
         person,purpose=link['name'],'invite-'+token_hash
@@ -391,6 +397,8 @@ def build():
             return challenge(c,purpose,registration_options(owner,person))
         cred,pub,count=register(c,p,purpose)
         save_key(c,owner,cred,pub,count,person)
+        c.execute('INSERT OR IGNORE INTO staff_access(email,person,role) VALUES(?,?,?)',
+                  (owner,person,link['role'] if link['role'] in staff_permissions.ROLES else 'readonly'))
         c.execute('DELETE FROM links WHERE name=?',(person,))
         log(c,'Access link used',owner,person)
         return dict(email=owner,person=person,last_step=1)
@@ -412,14 +420,8 @@ def build():
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
             c.execute('UPDATE passkeys SET counter=? WHERE cred=?',(result.new_sign_count,cred['id']))
         elif op=='password':
-            saved = c.execute('SELECT email,hash FROM shared_password').fetchone()
-            password = p['password'].strip()
-            if not saved['hash'] or len(password)>200:
-                raise ValueError()
-            good = secrets.compare_digest(saved['hash'],scramble(password,bytes.fromhex(saved['hash'].split('.')[0])))
-            if not good or p['email'].strip().lower()!=saved['email']:
-                raise ValueError()
-            user = dict(email=owner,person=SHARED)
+            # Shared credentials cannot identify a staff member or grant owner access.
+            raise ValueError('Use your individual passkey or owner recovery method.')
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -976,7 +978,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
 
     @web.get('/')
     def dashboard():
-        html=page('workspace.html')
+        html=page('workspace.html' if g.role=='owner' else 'operations.html')
         if g.role=='owner':
             html=html.replace('<!--OWNER-->',(app.ROOT/'mail-settings.html').read_text())
         return html
@@ -987,6 +989,8 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
 
     @web.get('/api/state')
     def state():
+        if g.role != 'owner':
+            return {'role':g.role,'requests':client_requests.listing()}
         config=active_ai()
         data=app.state(config,light=True)
         data.update(engine.progress())
@@ -1017,7 +1021,8 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
 
     @web.post('/api/<op>')
     def action(op):
-        require_owner()
+        if not (op=='request-status' and g.role=='operations'):
+            require_owner()
         payload=request.get_json()
         if not isinstance(payload,dict):
             abort(400)
@@ -1073,14 +1078,20 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 return {'next':'/login'}
             if op=='list':
                 c.execute("DELETE FROM sessions WHERE seen<=? OR started<=?",(g.now-IDLE,g.now-LONGEST))
-                require_owner()
                 def rows(sql,*args):
                     return [dict(r) for r in c.execute(sql,args)]
+                if g.role != 'owner':
+                    return dict(current=g.sid,owner=False,main=owner,only=owner_only(c),email=g.email,
+                        person=g.person,role=g.role,limit=MAX_PEOPLE,shared={'active':False,'email':''},
+                        links=[],people=[],accounts=[dict(email=g.email,role=g.role,active=1,
+                        passkey=bool(c.execute('SELECT 1 FROM passkeys WHERE email=? AND person=?',(g.email,g.person)).fetchone()),fallback=False)],
+                        sessions=rows('SELECT id,email,person,ip,device,seen FROM sessions WHERE email=? AND person=?',g.email,g.person),
+                        events=[])
                 return dict(current=g.sid,owner=g.role=='owner',main=owner,only=owner_only(c),email=g.email,
                     person=g.person,limit=MAX_PEOPLE,
                     shared=rows('SELECT email,hash IS NOT NULL AS active FROM shared_password')[0],
-                    links=rows('SELECT name,expires FROM links'),
-                    people=rows("SELECT person AS name,COUNT(*) AS devices FROM passkeys WHERE person<>'' GROUP BY person ORDER BY person"),
+                    links=rows("SELECT l.name,l.expires,COALESCE(r.role,'readonly') AS role FROM links l LEFT JOIN staff_link_roles r USING(token_hash)"),
+                    people=rows("SELECT k.person AS name,COUNT(*) AS devices,COALESCE(a.role,'readonly') AS role FROM passkeys k LEFT JOIN staff_access a ON a.email=k.email AND a.person=k.person WHERE k.person<>'' GROUP BY k.email,k.person ORDER BY k.person"),
                     accounts=rows('SELECT email,role,active,EXISTS(SELECT 1 FROM passkeys k WHERE k.email=users.email AND (k.email<>? OR k.person=?)) AS passkey,last_step>0 AS fallback FROM users',g.email,g.person),
                     sessions=rows('SELECT id,email,person,ip,device,seen FROM sessions'),
                     events=rows('SELECT * FROM events ORDER BY rowid DESC LIMIT 100'))
@@ -1093,6 +1104,8 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
             if op in ('codes','remove-passkey') and (g.person or not c.execute(
                     'SELECT last_step FROM users WHERE email=?',(g.email,)).fetchone()[0]):
                 abort(403)  # Only the owner has another way in.
+            if op in ('codes','remove-passkey'):
+                require_owner()
             if op=='finish':
                 try:
                     cred,pub,count=register(c,p,g.sid)
@@ -1107,13 +1120,15 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 c.execute('UPDATE users SET cred=NULL,pub=NULL WHERE email=?',(g.email,))
                 c.execute("DELETE FROM passkeys WHERE email=? AND person=''",(g.email,))
             elif op=='revoke':
-                c.execute('DELETE FROM sessions WHERE id=? AND (email=? OR ?="owner")',(p['id'],g.email,g.role))
+                c.execute('DELETE FROM sessions WHERE id=? AND ((email=? AND person=?) OR ?="owner")',(p['id'],g.email,g.person,g.role))
             elif op=='all':
                 c.execute('DELETE FROM sessions WHERE email=? AND person=?',(g.email,g.person))
                 session.clear()
                 result={'next':'/login'}
             elif op in ('new-password','password-off'):
                 require_owner()
+                if op=='new-password':
+                    return {'error':'Shared password sign-in is disabled. Invite individual staff passkeys.'},400
                 password='-'.join(''.join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(5)) if op=='new-password' else ''
                 c.execute('UPDATE shared_password SET hash=?',(scramble(password) if password else None,))
                 c.execute('DELETE FROM sessions WHERE person=? AND id<>?',(SHARED,g.sid if password else ''))
@@ -1124,16 +1139,31 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 if not target:
                     return {'error':'Enter a name of up to 40 characters.'},400
                 if op=='invite':
+                    role=p.get('role','readonly')
+                    if role not in staff_permissions.ROLES:
+                        return {'error':'Choose readonly or operations.'},400
                     if seats(c,'name:'+target)>=MAX_PEOPLE:
                         return {'error':FULL},409
                     key=secrets.token_urlsafe(32)
-                    c.execute('INSERT OR REPLACE INTO links VALUES(?,?,?)',(target,digest(key),g.now+86400))
+                    c.execute('INSERT OR REPLACE INTO links(name,token_hash,expires) VALUES(?,?,?)',(target,digest(key),g.now+86400))
+                    c.execute('INSERT OR REPLACE INTO staff_link_roles VALUES(?,?)',(digest(key),role))
                     result={'secret':origin+'/login#invite='+key,'name':target}
                 else:
                     c.execute('DELETE FROM links WHERE name=?',(target,))
                     if op=='remove-person':
                         c.execute('DELETE FROM passkeys WHERE person=?',(target,))
                         c.execute('DELETE FROM sessions WHERE person=?',(target,))
+                        c.execute('DELETE FROM staff_access WHERE person=?',(target,))
+            elif op=='staff-role':
+                require_owner()
+                target=known_name(c,p.get('name'))
+                role=p.get('role')
+                if not target or role not in staff_permissions.ROLES:
+                    return {'error':'Choose a named staff member and a valid role.'},400
+                if not c.execute('UPDATE staff_access SET role=? WHERE email=? AND person=?',(role,owner,target)).rowcount:
+                    return {'error':'Staff member not found.'},404
+                c.execute('DELETE FROM sessions WHERE email=? AND person=?',(owner,target))
+                log(c,'Staff role '+role+' for '+target)
             elif g.role=='owner' and target not in (owner,g.email) and app.EMAIL.fullmatch(target):
                 if op in ('suspend','enable'):
                     if op=='enable' and seats(c,target)>=MAX_PEOPLE:
