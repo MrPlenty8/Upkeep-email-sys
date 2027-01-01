@@ -251,5 +251,5 @@ body label{color:#333;font-size:13px}
 #chatForm .tools{justify-content:space-between}
 #chatForm .tools small{flex:1;min-width:200px}
 body.signin button#pass,body.signin button#accept{inline-size:100%;max-inline-size:none;min-block-size:56px;background:#111;color:#fff;font-size:18px}
-body.signin button#alternate{inline-size:auto;min-block-size:44px;border:0;padding-inline:0;background:none;color:#333;font-weight:400;text-decoration:underline}
+body.signin button#alternate{inline-size:auto;min-block-size:44px;border:0!important;box-shadow:none;padding-inline:0;background:none;color:#333;font-weight:400;text-decoration:underline}
 #team p button{margin-inline-start:8px}
