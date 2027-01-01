@@ -184,7 +184,9 @@ face or PIN. Removing a person signs them out at once and leaves the others alon
 Only the owner can use the access key, recovery codes and authenticator.
 
 There is also one shared email and password, meant to be temporary. It opens the
-same account and appears as Team in the activity list. Change it or turn it off
+same account and appears as Team in the activity list. While it is on, the sign-in
+page does not ask for an access key or authenticator code. Those stay available
+for recovery at `/login#recover`. Change it or turn it off
 under Security. The limit below cannot count the people who know it.
 
 Three people can have access, including the owner. Open links count.

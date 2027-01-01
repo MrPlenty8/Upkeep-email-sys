@@ -253,4 +253,4 @@ body label{color:#333;font-size:13px}
 body.signin button#pass,body.signin button#accept,body.signin #shared button:not(#other){inline-size:100%;max-inline-size:none;min-block-size:56px;background:#111;color:#fff;font-size:18px}
 body.signin button#alternate,body.signin button#other{inline-size:auto;min-block-size:44px;border:0!important;box-shadow:none;padding-inline:0;background:none;color:#333;font-weight:400;text-decoration:underline}
 #team p button{margin-inline-start:8px}
-form[hidden]{display:none!important}
+form[hidden],.signin button[hidden]{display:none!important}

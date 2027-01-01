@@ -3,7 +3,7 @@
 <label>Email<input name="email" type="email" autocomplete="username" required></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
 <button>Sign in</button>
-<button type="button" class="light" id="other">Other ways to sign in</button>
+<button type="button" class="light" id="other" __PASSKEY__>Use fingerprint or face instead</button>
 <p role="alert" id="sharedMsg"></p></form>
 <form id="sign" __OTHER__><h1>Sign in</h1>
 <div __PASSKEY__><button type="button" id="pass">Sign in</button>
@@ -26,14 +26,18 @@ const pairing=__PAIRING__;
 const byId=id=>document.getElementById(id);
 const shared=byId('shared');
 function others(){shared.hidden=true;byId('sign').hidden=false}
+// With the shared password on, the access key and authenticator code are only for recovery, at /login#recover.
+const recover=location.hash==='#recover',simple=!shared.hidden&&!recover;
 byId('other').onclick=others;
 shared.onsubmit=async e=>{e.preventDefault();const b=shared.querySelector('button');b.disabled=true;byId('sharedMsg').textContent='';
  try{await auth('password',Object.fromEntries(new FormData(shared)))}catch(err){byId('sharedMsg').textContent=err.message}finally{b.disabled=false}};
 const sign=byId('sign'),msg=byId('msg'),pass=byId('pass'),pair=byId('pair');
 const invitation=new URLSearchParams(location.hash.slice(1)).get('invite');
 const fallback=byId('fallback'),alternate=byId('alternate');
+if(simple){alternate.hidden=true;byId('fallback').hidden=true}
 const compatible=window.PublicKeyCredential?.parseCreationOptionsFromJSON && window.PublicKeyCredential?.parseRequestOptionsFromJSON;
 alternate.onclick=()=>{fallback.hidden=!fallback.hidden;alternate.textContent=fallback.hidden?'Use access key instead':'Hide access key form'};
+if(recover)others();
 if(invitation){
  others();
  history.replaceState(null,'','/login');
@@ -42,6 +46,8 @@ if(invitation){
  byId('join').hidden=false;
  sign.querySelectorAll('#fallback input').forEach(el=>el.disabled=true);
  if(!compatible)msg.textContent='Open this link in a current Safari, Chrome or Edge browser to use a passkey.';
+}else if(simple){
+ if(!compatible)byId('other').hidden=true;
 }else if(pairing){
  document.querySelector('#sign h1').textContent='Set up owner access';
  byId('setup').open=true;
