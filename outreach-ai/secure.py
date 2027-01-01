@@ -31,11 +31,22 @@ import delivery
 IDLE = 4*3600      # Sign out after this long without activity.
 LONGEST = 12*3600  # Sign in again at least this often.
 MAX_PEOPLE = 3     # The owner and two others. Open links count.
+# The first shared password, only as a salted hash of 20 random characters. It is saved once, then replaced or
+# turned off under Security, which this line never undoes.
+SHARED_EMAIL = 'team@upkip.co.za'
+SHARED_HASH = '98893e961d006d1ea0b449745ba5b406.2e4252696f4b697f3d3f1dd78b12f7820c9f9ff0fa8b67d7767d4661bb229890e595f8626d9f00bf0901e265472601cb8d7fe6c1f8bdee2f80cbc964b238ded1'
+SHARED = 'Team'  # How a password sign-in appears in the activity list.
+LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'  # none that look alike
 FULL = f'Only {MAX_PEOPLE} people can have access. Remove someone or cancel a link first.'
 
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def scramble(password,salt=None):
+    salt = salt or secrets.token_bytes(16)
+    return salt.hex()+'.'+hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1).hex()
 
 
 def build():
@@ -68,10 +79,12 @@ def build():
           seen INTEGER,verified INTEGER,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS intake_key(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS passkeys(cred TEXT PRIMARY KEY,email TEXT,pub BLOB,counter INTEGER);
+        CREATE TABLE IF NOT EXISTS shared_password(id INTEGER PRIMARY KEY CHECK(id=1),email TEXT,hash TEXT);
         CREATE TABLE IF NOT EXISTS links(name TEXT PRIMARY KEY,token_hash TEXT UNIQUE,expires INTEGER);
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
         """)
+        c.execute('INSERT OR IGNORE INTO shared_password VALUES(1,?,?)',(SHARED_EMAIL,SHARED_HASH))
         # Several people share the main account. An empty person is the owner.
         for table in ('passkeys','sessions'):
             if 'person' not in [r['name'] for r in c.execute(f'PRAGMA table_info({table})')]:
@@ -117,7 +130,7 @@ def build():
             return  # counted in the sending summary
         who = {'Agreed to marketing':'A contact','Failed login':'Someone'}.get(event) or person or email.split('@')[0]
         if event.startswith('Login '):
-            event = 'signed in with '+{'key':'an access key','join':'a new link'}.get(event[6:],'a passkey')
+            event = 'signed in with '+{'key':'an access key','password':'the shared password','join':'a new link'}.get(event[6:],'a passkey')
         place = f' from {request.remote_addr}' if event in ('Failed login','New device or network') or event.startswith('signed in') else ''
         github_alerts.add(c,f'{who}: {event}{place}')
 
@@ -130,7 +143,7 @@ def build():
     def known_name(c,value):
         """A short plain name, in the spelling already used for that person."""
         name = ' '.join(value.split()) if isinstance(value,str) else ''
-        if not 1<=len(name)<=40 or not name.isprintable() or '@' in name:
+        if not 1<=len(name)<=40 or not name.isprintable() or '@' in name or name.casefold()==SHARED.casefold():
             return ''
         names = [r[0] for r in c.execute("SELECT person FROM passkeys WHERE person<>'' UNION SELECT name FROM links")]
         return next((x for x in names if x.casefold()==name.casefold()),name)
@@ -328,9 +341,11 @@ def build():
         with app.db() as c:
             row = c.execute('SELECT last_step,cred FROM users WHERE email=?',(owner,)).fetchone()
             has_key=c.execute('SELECT 1 FROM passkeys JOIN users USING(email) WHERE active=1 AND (email=? OR ?=0)',(owner,owner_only(c))).fetchone()
+            shared=c.execute('SELECT hash FROM shared_password').fetchone()[0]
         pairing = not row['last_step']
         return (page('signin.html')
                 .replace('__PAIRING__', 'true' if pairing else 'false')
+                .replace('__SHARED__', '' if shared else 'hidden').replace('__OTHER__', 'hidden' if shared else '')
                 .replace('__PASSKEY__', '' if has_key else 'hidden'))
 
     def challenge(c,purpose,opt):
@@ -396,6 +411,15 @@ def build():
             result = wa.verify_authentication_response(credential=cred,credential_public_key=user['pub'],
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
             c.execute('UPDATE passkeys SET counter=? WHERE cred=?',(result.new_sign_count,cred['id']))
+        elif op=='password':
+            saved = c.execute('SELECT email,hash FROM shared_password').fetchone()
+            password = p['password'].strip()
+            if not saved['hash'] or len(password)>200:
+                raise ValueError()
+            good = secrets.compare_digest(saved['hash'],scramble(password,bytes.fromhex(saved['hash'].split('.')[0])))
+            if not good or p['email'].strip().lower()!=saved['email']:
+                raise ValueError()
+            user = dict(email=owner,person=SHARED)
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -463,6 +487,8 @@ def build():
                     alert('Repeated login failures',request.remote_addr)
                 if op in ('join-options','join'):
                     return {'error':'This link was already used or has expired. Ask for a new one.'},403
+                if op=='password':
+                    return {'error':'Wrong email or password.'},403
                 if op=='passkey':
                     return {'error':'Passkey sign-in failed. Try a registered device or use your other sign-in method.'},403
                 return {'error':'Check your credentials. Use a fresh authenticator code.'},403
@@ -1052,6 +1078,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                     return [dict(r) for r in c.execute(sql,args)]
                 return dict(current=g.sid,owner=g.role=='owner',main=owner,only=owner_only(c),email=g.email,
                     person=g.person,limit=MAX_PEOPLE,
+                    shared=rows('SELECT email,hash IS NOT NULL AS active FROM shared_password')[0],
                     links=rows('SELECT name,expires FROM links'),
                     people=rows("SELECT person AS name,COUNT(*) AS devices FROM passkeys WHERE person<>'' GROUP BY person ORDER BY person"),
                     accounts=rows('SELECT email,role,active,EXISTS(SELECT 1 FROM passkeys k WHERE k.email=users.email AND (k.email<>? OR k.person=?)) AS passkey,last_step>0 AS fallback FROM users',g.email,g.person),
@@ -1085,6 +1112,12 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 c.execute('DELETE FROM sessions WHERE email=? AND person=?',(g.email,g.person))
                 session.clear()
                 result={'next':'/login'}
+            elif op in ('new-password','password-off'):
+                require_owner()
+                password='-'.join(''.join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(5)) if op=='new-password' else ''
+                c.execute('UPDATE shared_password SET hash=?',(scramble(password) if password else None,))
+                c.execute('DELETE FROM sessions WHERE person=? AND id<>?',(SHARED,g.sid if password else ''))
+                result={'secret':password} if password else {}
             elif op in ('invite','cancel','remove-person'):
                 require_owner()
                 target=known_name(c,p.get('name'))
@@ -1118,6 +1151,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 c.execute('DELETE FROM sessions WHERE email=?',(target,))
             else:
                 abort(403)
-            log(c,{'invite':'Access link created for','cancel':'Access link cancelled for','remove-person':'Access removed for'}.get(op,op)+' '+target)
+            log(c,{'invite':'Access link created for','cancel':'Access link cancelled for','remove-person':'Access removed for',
+                   'new-password':'Shared password changed','password-off':'Shared password turned off'}.get(op,op)+' '+target)
             return result
     return web

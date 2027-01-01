@@ -133,6 +133,50 @@ class Team(unittest.TestCase):
         with app.db() as c:
             self.assertEqual(tuple(c.execute('SELECT cred,person FROM passkeys').fetchone()), ('mine', ''))
 
+    def fresh_device(self):
+        self.switch((self.owner[0].application.test_client(), {'Origin': 'https://example.com'}))
+
+    def sign_in(self, password, email='team@upkip.co.za'):
+        status = self.post('auth/password', email=email, password=password).status_code
+        if status == 200:
+            with self.client.session_transaction(base_url='https://example.com') as session:
+                self.headers['X-App-Token'] = session['csrf']
+        return status
+
+    def test_shared_password(self):
+        password = self.post('security/new-password').json['secret']
+        self.assertRegex(password, r'^(\w{4}-){4}\w{4}$')
+        self.assertNotIn(password.encode(), app.DB.read_bytes())
+        self.fresh_device()
+        for wrong in (dict(password='x'), dict(password=password, email='owner@example.com'), dict(password=''), dict(password=None)):
+            self.assertEqual(self.sign_in(**wrong), 403, wrong)
+        self.assertEqual(self.sign_in(password, ' Team@upkip.co.za'), 200)
+        team = self.post('security/list').json
+        self.assertEqual((team['person'], team['email']), ('Team', 'owner@example.com'))
+        self.assertNotIn('hash', str(team))
+        for op in ('codes', 'remove-passkey'):
+            self.assertEqual(self.post('security/'+op).status_code, 403)
+        self.assertEqual(self.post('security/invite', name='team').status_code, 400)
+        guest = self.client, self.headers
+        self.switch(self.owner)
+        changed = self.post('security/new-password').json['secret']
+        self.switch(guest)
+        self.assertEqual(self.post('security/list').status_code, 401)
+        self.assertEqual(self.sign_in(password), 403)
+        self.assertEqual(self.sign_in(changed), 200)
+        self.switch(self.owner)
+        self.post('security/password-off')
+        check_secure.s.build()  # A restart does not turn it on again.
+        self.fresh_device()
+        self.assertEqual(self.sign_in(changed), 403)
+        self.assertIn('<form id="shared" hidden>', self.client.get('/login', base_url='https://example.com').text)
+
+    def test_password_guessing_is_stopped(self):
+        self.fresh_device()
+        for _ in range(6):
+            self.assertEqual(self.sign_in('guess'), 403)
+        self.assertEqual(self.sign_in('guess'), 429)
+
     def test_old_roles_upgrade(self):
         with app.db() as c:
             c.execute("INSERT INTO users(email,role,keyhash) VALUES('old@example.com','viewer','x')")
