@@ -45,7 +45,7 @@ class Security(unittest.TestCase):
         self.enroll()
         self.assertEqual(self.post('auth/key',code=self.code,**self.key).status_code,403)
         self.assertTrue(self.post('security/list').json['only'])
-        self.assertEqual(self.post('security/invite',email='b@example.com').status_code,403)  # Needs explicit confirmation.
+        self.assertEqual(self.post('security/enable',email='b@example.com').status_code,403)  # Needs explicit confirmation.
         self.assertIn('challenge',self.post('security/register').json)
         code=self.post('security/codes').json['secret'].splitlines()[0]
         self.post('security/all')

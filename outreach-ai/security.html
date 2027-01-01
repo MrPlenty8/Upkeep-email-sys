@@ -3,18 +3,20 @@
 <body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
 <section id="team"><h2>Team access</h2>
 <div id="adminTools" hidden>
-<p>Everyone here is an owner. They can see and control everything, including accounts and connections, so invite only people you fully trust. Send a new link to someone who already has access to add a device.</p>
+<p>Everyone shares this account and can see and control everything, so add only people you fully trust. Three people can have access, including you. Each person opens their link once, then signs in with a fingerprint, face or PIN. Create another link with the same name to add a second device.</p>
 <form id="invite">
-<div class="grid"><label>Email address<input name="email" type="email" required maxlength="254" placeholder="teammate@example.com"></label>
+<div class="grid"><label>Their name<input name="name" required maxlength="40" autocomplete="off"></label>
 </div>
-<button>Create invitation link</button>
+<button>Create sign-in link</button>
 </form>
-<div hidden id="share"><p id="shareText"></p><input id="inviteLink" readonly aria-label="Private invitation link">
+<div hidden id="share"><p id="shareText"></p><input id="inviteLink" readonly aria-label="Private sign-in link">
 <button id="copyLink">Copy link</button><button id="hideLink" class="light">Hide link</button></div>
 <div id="pending"></div>
 </div>
 <div id="accounts"></div>
 </section>
+<section id="password"><h2>Shared password</h2><p id="sharedText"></p>
+<div><button id="newBtn">Create new password</button><button id="offBtn">Turn off password</button></div></section>
 <section><h2>Sign-in methods</h2><p id="method"></p>
 <div><button id="addBtn">Set up passkey</button><button id="codesBtn">Generate recovery codes</button><button id="delBtn">Remove all passkeys</button></div>
 <pre id="secret"></pre><button hidden id="hideBtn">Hide secret</button>
@@ -34,39 +36,47 @@ function button(p,name,op,data){const b=document.createElement('button');b.textC
 async function load(){
  const j=await api('list');for(const id of ['accounts','sessions','eventsList'])$(id).replaceChildren();
  $('adminTools').hidden=!j.owner;
+ $('sharedText').textContent=j.shared.active?'On. Anyone with the email '+j.shared.email+' and the password can sign in, so the limit of three people does not apply to it. Create a new password if it may have leaked: everyone using the old one is signed out.':'Off. Create a password to let people sign in with '+j.shared.email+'.';
+ $('offBtn').hidden=!j.shared.active;
  $('pending').replaceChildren();
- if(j.only)row('accounts','Only you have access so far. Invite your team above.');
- for(const invite of j.invitations){
-   const p=row('pending',invite.email+' · '+(invite.expires<Date.now()/1000?'Expired':'Pending until '+date(invite.expires)+' UTC'));
-   button(p,'New link','invite',invite);button(p,'Cancel invitation','cancel',invite)
+ for(const {name,expires} of j.links){
+   const p=row('pending',name+' · '+(expires<Date.now()/1000?'Link expired':'Link waiting until '+date(expires)+' UTC'));
+   button(p,'New link','invite',{name});button(p,'Cancel link','cancel',{name})
+ }
+ for(const {name,devices} of j.people){
+   const p=row('accounts',name+(name===j.person?' (you)':'')+' · '+devices+(devices===1?' device':' devices'));
+   button(p,'Add device','invite',{name});if(name!==j.person)button(p,'Remove','remove-person',{name})
  }
  for(const a of j.accounts){
    const p=row('accounts',a.email+(a.active?'':' · Suspended')+(a.passkey?' · Passkey registered':' · No passkey'));
    if(a.email===j.email){
-     $('codesBtn').hidden=!a.fallback;$('delBtn').hidden=!a.fallback||!a.passkey;
+     const main=a.fallback&&!j.person;$('codesBtn').hidden=!main;$('delBtn').hidden=!main||!a.passkey;
      $('addBtn').textContent=a.passkey?'Add this device':'Set up passkey';
-     $('method').textContent=a.fallback?'Your access key and authenticator remain available. Store recovery codes offline.':'Use your passkey to sign in. If you lose your device, ask a teammate for a new invitation link.'
+     $('method').textContent=main?'Your access key and authenticator remain available. Store recovery codes offline.':'Use your passkey to sign in. If you lose your device, ask a teammate for a new link.'
    }
    if(j.owner&&a.email!==j.main&&a.email!==j.email)for(const op of [a.active?'suspend':'enable','remove'])button(p,op,op,{email:a.email})
  }
- for(const s of j.sessions){const p=row('sessions',s.email+' · '+s.ip+' · '+date(s.seen)+' · '+s.device);if(j.current!==s.id)button(p,'Revoke','revoke',{id:s.id});else p.append(' · This session')}
+ for(const s of j.sessions){const p=row('sessions',(s.person||s.email)+' · '+s.ip+' · '+date(s.seen)+' · '+s.device);if(j.current!==s.id)button(p,'Revoke','revoke',{id:s.id});else p.append(' · This session')}
  for(const e of j.events)row('eventsList',[date(e.ts),e.email,e.event,e.ip,e.device].join(' · '))
 }
 async function run(op,data={}){
  try{
- const prompt=op==='invite'?'Create a private invitation for '+data.email+'? They will be able to see and control everything.':
+ const prompt=op==='invite'?'Create a sign-in link for '+data.name+'? They will be able to see and control everything.':
+ op==='new-password'?'Create a new shared password? The old one stops working.':
+ op==='password-off'?'Turn off the shared password? Everyone using it is signed out.':
+ op==='remove-person'?'Remove '+data.name+'? They are signed out at once and cannot sign in again.':
  op==='register'?'Create a passkey on this device? Your other devices keep working.':
- 'Confirm '+op+' '+(data.email||'')+'?';
+ 'Confirm '+op+' '+(data.name||data.email||'')+'?';
  if(op!=='logout'&&!confirm(prompt))return;
- if(op==='invite'||op==='enable')data.enable_team=true;
+ if(op==='enable')data.enable_team=true;
  $('hideLink').click();
  let j=await api(op,data);
  if(op==='register'){const cred=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(j)});j=await api('finish',{credential:cred.toJSON()})}
  if(j.next)return;
  if(op==='invite'){
   $('share').hidden=false;$('inviteLink').value=j.secret;
-  $('shareText').textContent='Share this single-use link privately with '+data.email+' only. It expires in 24 hours. Anyone with the link and invited email can enroll.';
-  $('invite').reset();$('msg').textContent='Invitation created. No email was sent.';
+  $('shareText').textContent='Send this link privately to '+j.name+' only. It works once and expires in 24 hours. Whoever opens it first gets access.';
+  $('invite').reset();$('msg').textContent='Link created. Nothing was sent.';
   await load();$('share').scrollIntoView({block:'center'});return
  }
  $('secret').textContent=j.secret||'';$('hideBtn').hidden=!j.secret;$('msg').textContent=j.secret?'Save the secret shown below now. It will only be shown once.':'Updated';await load()
@@ -76,6 +86,6 @@ $('hideLink').onclick=()=>{$('share').hidden=true;$('inviteLink').value=''};
 $('copyLink').onclick=async()=>{try{await navigator.clipboard.writeText($('inviteLink').value);$('msg').textContent='Link copied.'}catch{$('inviteLink').select();$('msg').textContent='Copy the highlighted link.'}};
 $('hideBtn').onclick=()=>{$('secret').textContent='';$('hideBtn').hidden=true};
 $('invite').onsubmit=e=>{e.preventDefault();run('invite',Object.fromEntries(new FormData(e.target)))};
-for(const [id,op] of Object.entries({exit:'logout',all:'all',codes:'codes',add:'register',del:'remove-passkey'}))$(id+'Btn').onclick=()=>run(op);
+for(const [id,op] of Object.entries({exit:'logout',all:'all',codes:'codes',add:'register',new:'new-password',off:'password-off',del:'remove-passkey'}))$(id+'Btn').onclick=()=>run(op);
 load().catch(e=>$('msg').textContent=e.message)
 </script></html>

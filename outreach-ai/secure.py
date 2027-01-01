@@ -24,15 +24,29 @@ from cryptography.fernet import Fernet
 import app
 import autopilot
 import client_requests
+import github_alerts
 import leads
 import delivery
 
 IDLE = 4*3600      # Sign out after this long without activity.
 LONGEST = 12*3600  # Sign in again at least this often.
+MAX_PEOPLE = 3     # The owner and two others. Open links count.
+# The first shared password, only as a salted hash of 20 random characters. It is saved once, then replaced or
+# turned off under Security, which this line never undoes.
+SHARED_EMAIL = 'team@upkip.co.za'
+SHARED_HASH = '98893e961d006d1ea0b449745ba5b406.2e4252696f4b697f3d3f1dd78b12f7820c9f9ff0fa8b67d7767d4661bb229890e595f8626d9f00bf0901e265472601cb8d7fe6c1f8bdee2f80cbc964b238ded1'
+SHARED = 'Team'  # How a password sign-in appears in the activity list.
+LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'  # none that look alike
+FULL = f'Only {MAX_PEOPLE} people can have access. Remove someone or cancel a link first.'
 
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def scramble(password,salt=None):
+    salt = salt or secrets.token_bytes(16)
+    return salt.hex()+'.'+hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1).hex()
 
 
 def build():
@@ -50,6 +64,7 @@ def build():
     cipher = Fernet(os.environ['FACTOR_KEY'].encode())
     app.init()
     client_requests.init()
+    github_alerts.init()
     with app.db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS team_policy(id INTEGER PRIMARY KEY CHECK(id=1),only_owner INTEGER NOT NULL);
@@ -64,9 +79,16 @@ def build():
           seen INTEGER,verified INTEGER,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS intake_key(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS passkeys(cred TEXT PRIMARY KEY,email TEXT,pub BLOB,counter INTEGER);
+        CREATE TABLE IF NOT EXISTS shared_password(id INTEGER PRIMARY KEY CHECK(id=1),email TEXT,hash TEXT);
+        CREATE TABLE IF NOT EXISTS links(name TEXT PRIMARY KEY,token_hash TEXT UNIQUE,expires INTEGER);
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
         """)
+        c.execute('INSERT OR IGNORE INTO shared_password VALUES(1,?,?)',(SHARED_EMAIL,SHARED_HASH))
+        # Several people share the main account. An empty person is the owner.
+        for table in ('passkeys','sessions'):
+            if 'person' not in [r['name'] for r in c.execute(f'PRAGMA table_info({table})')]:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN person TEXT NOT NULL DEFAULT ''")
         created=c.execute('INSERT OR IGNORE INTO team_policy VALUES(1,?)',(int(initial_only),)).rowcount
         if created and initial_only:
             c.execute('UPDATE users SET active=0 WHERE email<>?',(owner,))
@@ -74,8 +96,8 @@ def build():
                   (owner, json.loads(os.environ['KEY_DIGESTS'])[owner]))
         # Everyone in the workspace is an owner with the same access.
         c.execute("UPDATE users SET role='owner'")
-        c.execute("UPDATE invitations SET role='owner'")
-        c.execute('INSERT OR IGNORE INTO passkeys SELECT cred,email,pub,counter FROM users WHERE cred IS NOT NULL')
+        c.execute('DELETE FROM invitations')  # replaced by links
+        c.execute('INSERT OR IGNORE INTO passkeys(cred,email,pub,counter) SELECT cred,email,pub,counter FROM users WHERE cred IS NOT NULL')
         c.execute('DELETE FROM sessions')
         c.execute('DELETE FROM challenges')
 
@@ -96,9 +118,35 @@ def build():
                 web.logger.warning('Security email unavailable')
         threading.Thread(target=deliver,daemon=True).start()
 
-    def log(c,event,email=None):
+    def actor(email,person=''):
+        return f'{person} · {email}' if person else email
+
+    def log(c,event,email=None,person=''):
+        if email is None:
+            email,person = g.email,g.person
         c.execute('INSERT INTO events VALUES(?,?,?,?,?)',
-                  (g.now,email or g.email,event,request.remote_addr,g.device))
+                  (g.now,actor(email,person),event,request.remote_addr,g.device))
+        if event.startswith('send '):
+            return  # counted in the sending summary
+        who = {'Agreed to marketing':'A contact','Failed login':'Someone'}.get(event) or person or email.split('@')[0]
+        if event.startswith('Login '):
+            event = 'signed in with '+{'key':'an access key','password':'the shared password','join':'a new link'}.get(event[6:],'a passkey')
+        place = f' from {request.remote_addr}' if event in ('Failed login','New device or network') or event.startswith('signed in') else ''
+        github_alerts.add(c,f'{who}: {event}{place}')
+
+    def seats(c,skip):
+        """People who can sign in or hold an open link, without the one given."""
+        return c.execute('''SELECT COUNT(*) FROM (SELECT email AS who FROM users WHERE active=1
+            UNION SELECT 'name:'||person FROM passkeys WHERE person<>''
+            UNION SELECT 'name:'||name FROM links WHERE expires>?) WHERE who<>?''',(g.now,skip)).fetchone()[0]
+
+    def known_name(c,value):
+        """A short plain name, in the spelling already used for that person."""
+        name = ' '.join(value.split()) if isinstance(value,str) else ''
+        if not 1<=len(name)<=40 or not name.isprintable() or '@' in name or name.casefold()==SHARED.casefold():
+            return ''
+        names = [r[0] for r in c.execute("SELECT person FROM passkeys WHERE person<>'' UNION SELECT name FROM links")]
+        return next((x for x in names if x.casefold()==name.casefold()),name)
 
     def owner_only(c):
         return bool(c.execute('SELECT only_owner FROM team_policy WHERE id=1').fetchone()[0])
@@ -112,7 +160,7 @@ def build():
             abort(403)
         g.now = int(time.time())
         g.device = request.user_agent.string[:180]
-        g.email = ''
+        g.email = g.person = ''
         if request.endpoint in ('unsubscribe','agree','intake','website'):
             return  # signed link, signed by Upkip, or the public form, instead of a user session
         if request.method == 'POST' and (request.headers.get('Origin') != origin or not request.is_json):
@@ -131,6 +179,7 @@ def build():
                 if request.path=='/':
                     return redirect('/login')
                 abort(401)
+            g.person = row['person']
             g.email,g.role,g.fresh = row['email'],row['role'],row['verified']>g.now-300
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
@@ -141,9 +190,9 @@ def build():
     @web.after_request
     def headers(r):
         r.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY',
-            'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+            'X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer',
             'Content-Security-Policy':"default-src 'self'; script-src 'nonce-"+g.get('nonce','none')+
-            "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+            "'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(' https://github.com' if request.endpoint=='dashboard' else '')})
         if request.endpoint == 'website':
             r.headers['Access-Control-Allow-Origin'] = '*'  # public and without cookies, from any address the site uses
         return r
@@ -218,7 +267,12 @@ def build():
         if not fresh or not hmac.compare_digest(expected.encode(),request.headers.get('X-Upkip-Signature','').encode()):
             return {'error':'Invalid signature.'},401
         try:
-            return client_requests.receive(json.loads(raw))
+            message = json.loads(raw)
+            result, status = client_requests.receive(message)
+            if status == 201:
+                with app.db() as c:
+                    github_alerts.add(c,'New request '+str(message['request']['ref']))
+            return result, status
         except ValueError as exc:
             return {'error':'Invalid JSON.' if isinstance(exc,(json.JSONDecodeError,UnicodeDecodeError)) else str(exc)},422
 
@@ -247,6 +301,11 @@ def build():
                     web.logger.warning('New request email failed from one account')
         threading.Thread(target=deliver,daemon=True).start()
 
+    def area(place):
+        """Town and country for an alert. A full address stays in the app."""
+        short = ', '.join(place.split(',')[-2:] if place.count(',')>1 else [place]).strip()
+        return 'an address in the app' if len(short)>60 or any(x.isdecimal() for x in short) else ' '.join(short.split())
+
     @web.post('/website/requests')
     def website():
         request.max_content_length = 20_000
@@ -272,16 +331,21 @@ def build():
                 recent.append((g.now,request.remote_addr))
             if details:
                 tell_owner(ref,details)
+                item = details['items'][0]  # never the client's name or contact details
+                with app.db() as c:
+                    github_alerts.add(c,f"New website request {ref}: {item['quantity'][:20]} x {item['description'][:80]}, to {area(details['destination']['city'])}")
         return reply(201 if details is not None else 200,f'Your reference is {ref}. We will contact you soon.',ref=ref)
 
     @web.get('/login')
     def signin():
         with app.db() as c:
             row = c.execute('SELECT last_step,cred FROM users WHERE email=?',(owner,)).fetchone()
-            has_key=c.execute('SELECT 1 FROM users WHERE active=1 AND cred IS NOT NULL AND (email=? OR ?=0)',(owner,owner_only(c))).fetchone()
+            has_key=c.execute('SELECT 1 FROM passkeys JOIN users USING(email) WHERE active=1 AND (email=? OR ?=0)',(owner,owner_only(c))).fetchone()
+            shared=c.execute('SELECT hash FROM shared_password').fetchone()[0]
         pairing = not row['last_step']
         return (page('signin.html')
                 .replace('__PAIRING__', 'true' if pairing else 'false')
+                .replace('__SHARED__', '' if shared else 'hidden').replace('__OTHER__', 'hidden' if shared else '')
                 .replace('__PASSKEY__', '' if has_key else 'hidden'))
 
     def challenge(c,purpose,opt):
@@ -299,10 +363,10 @@ def build():
         return dict(expected_challenge=item[0],expected_origin=origin,expected_rp_id=host,
                     require_user_verification=True)
 
-    def registration_options(email):
+    def registration_options(email,person=''):
         from webauthn.helpers.structs import ResidentKeyRequirement
         return wa.generate_registration_options(
-            rp_id=host,rp_name='Outreach AI',user_name=email,user_id=hashlib.sha256(email.encode()).digest(),
+            rp_id=host,rp_name='Outreach AI',user_name=person or email,user_id=hashlib.sha256(actor(email,person).encode()).digest(),
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED,user_verification=UserVerificationRequirement.REQUIRED))
 
@@ -311,47 +375,51 @@ def build():
         credential=base64.urlsafe_b64encode(result.credential_id).decode().rstrip('=')
         return credential,result.credential_public_key,result.sign_count
 
-    def save_key(c,email,cred,pub,count):
-        c.execute('INSERT INTO passkeys VALUES(?,?,?,?)',(cred,email,pub,count))
-        c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',(cred,pub,count,email))
+    def save_key(c,email,cred,pub,count,person=''):
+        c.execute('INSERT INTO passkeys(cred,email,pub,counter,person) VALUES(?,?,?,?,?)',(cred,email,pub,count,person))
+        if not person:
+            c.execute('UPDATE users SET cred=?,pub=?,counter=? WHERE email=?',(cred,pub,count,email))
 
-    def accept_invitation(c,op,p):
-        email=p['email'].strip().lower()
+    def accept_link(c,op,p):
+        """A single-use link adds one named person, or another device of theirs, to the main account."""
         token_hash=digest(p['invite'])
-        invite=c.execute('SELECT role FROM invitations WHERE email=? AND token_hash=? AND expires>?',
-                         (email,token_hash,g.now)).fetchone()
-        if owner_only(c) or not invite or email==owner:
+        link=c.execute('SELECT name FROM links WHERE token_hash=? AND expires>?',(token_hash,g.now)).fetchone()
+        if not link or seats(c,'name:'+link['name'])>=MAX_PEOPLE:
             raise ValueError()
-        purpose='invite-'+token_hash
+        person,purpose=link['name'],'invite-'+token_hash
         if op=='join-options':
-            return challenge(c,purpose,registration_options(email))
+            return challenge(c,purpose,registration_options(owner,person))
         cred,pub,count=register(c,p,purpose)
-        # An invitation for an existing member adds a device.
-        c.execute('INSERT OR IGNORE INTO users(email,role,keyhash) VALUES(?,?,?)',
-                  (email,'owner',digest(secrets.token_urlsafe(32))))
-        if not c.execute('SELECT 1 FROM users WHERE email=? AND active=1',(email,)).fetchone():
-            raise ValueError()
-        save_key(c,email,cred,pub,count)
-        c.execute('DELETE FROM invitations WHERE email=?',(email,))
-        log(c,'Invitation accepted',email)
-        return c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+        save_key(c,owner,cred,pub,count,person)
+        c.execute('DELETE FROM links WHERE name=?',(person,))
+        log(c,'Access link used',owner,person)
+        return dict(email=owner,person=person,last_step=1)
 
     def authenticate(c,op,p):
         if op=='options':
             return challenge(c,'login',wa.generate_authentication_options(
                 rp_id=host,user_verification=UserVerificationRequirement.REQUIRED))
         if op in ('join-options','join'):
-            user=accept_invitation(c,op,p)
+            user=accept_link(c,op,p)
             if op=='join-options':
                 return user
         elif op=='passkey':
             cred = p['credential']
-            user = c.execute('SELECT u.email,u.active,k.pub,k.counter FROM passkeys k JOIN users u USING(email) WHERE k.cred=?',(cred['id'],)).fetchone()
+            user = c.execute('SELECT u.email,u.active,u.last_step,k.pub,k.counter,k.person FROM passkeys k JOIN users u USING(email) WHERE k.cred=?',(cred['id'],)).fetchone()
             if not allowed(c,user):
                 raise ValueError()
             result = wa.verify_authentication_response(credential=cred,credential_public_key=user['pub'],
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
             c.execute('UPDATE passkeys SET counter=? WHERE cred=?',(result.new_sign_count,cred['id']))
+        elif op=='password':
+            saved = c.execute('SELECT email,hash FROM shared_password').fetchone()
+            password = p['password'].strip()
+            if not saved['hash'] or len(password)>200:
+                raise ValueError()
+            good = secrets.compare_digest(saved['hash'],scramble(password,bytes.fromhex(saved['hash'].split('.')[0])))
+            if not good or p['email'].strip().lower()!=saved['email']:
+                raise ValueError()
+            user = dict(email=owner,person=SHARED)
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -385,18 +453,18 @@ def build():
                 c.execute('UPDATE users SET last_step=? WHERE email=?',(step,email))
         else:
             raise ValueError()
-        email = user['email']
+        email,person = user['email'],user['person'] if 'person' in user.keys() else ''
         session.clear()
         session.update(sid=secrets.token_urlsafe(),csrf=secrets.token_urlsafe())
         c.execute('DELETE FROM sessions WHERE seen<=? OR started<=?',(g.now-IDLE,g.now-LONGEST))
-        c.execute('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)',
-                  (digest(session['sid']),email,g.now,g.now,g.now,request.remote_addr,g.device))
+        c.execute('INSERT INTO sessions(id,email,started,seen,verified,ip,device,person) VALUES(?,?,?,?,?,?,?,?)',
+                  (digest(session['sid']),email,g.now,g.now,g.now,request.remote_addr,g.device,person))
         new = not c.execute("SELECT 1 FROM events WHERE email=? AND device=? AND ip=? AND event LIKE 'Login %'",
-                            (email,g.device,request.remote_addr)).fetchone()
-        log(c,'Login '+op,email)
+                            (actor(email,person),g.device,request.remote_addr)).fetchone()
+        log(c,'Login '+op,email,person)
         if new:
-            log(c,'New device or network',email)
-            alert('New sign-in',f'{email} · {request.remote_addr} · {g.device}')
+            log(c,'New device or network',email,person)
+            alert('New sign-in',f'{actor(email,person)} · {request.remote_addr} · {g.device}')
         return {'next':'/security' if op=='key' and not user['last_step'] else '/'}
 
     @web.post('/auth/<op>')
@@ -418,7 +486,9 @@ def build():
                 if n==5:
                     alert('Repeated login failures',request.remote_addr)
                 if op in ('join-options','join'):
-                    return {'error':'Check your invited email and link. Ask the owner for a new link if it expired.'},403
+                    return {'error':'This link was already used or has expired. Ask for a new one.'},403
+                if op=='password':
+                    return {'error':'Wrong email or password.'},403
                 if op=='passkey':
                     return {'error':'Passkey sign-in failed. Try a registered device or use your other sign-in method.'},403
                 return {'error':'Check your credentials. Use a fresh authenticator code.'},403
@@ -510,6 +580,74 @@ def build():
             log(c,'SMTP '+operation+' '+email)
         return {'ok':True}
 
+    alerts=web.alerts=github_alerts.Sender(cipher,mark)
+    creating = {}  # one GitHub setup at a time, tied to the session that began it
+
+    @web.post('/api/github/<operation>')
+    def github_settings(operation):
+        require_owner()
+        if not g.fresh:
+            return {'error':'Sign in again before changing GitHub alerts.'},428
+        if operation=='start':
+            state=secrets.token_urlsafe(32)
+            creating.clear()
+            creating.update(state=state,sid=g.sid,expires=g.now+3600)
+            return {'url':'https://github.com/settings/apps/new?state='+state,'manifest':json.dumps(github_alerts.manifest(origin))}
+        if operation=='test':
+            try:
+                alerts.test()
+            except ValueError as exc:
+                mark('github',False,str(exc))
+                return {'error':str(exc)},400
+            mark('github',True)
+            alerts.wake.set()
+        elif operation=='remove':
+            farewell('turned off')
+        else:
+            abort(404)
+        with app.db() as c:
+            log(c,'GitHub alerts '+operation)
+            if operation=='remove':
+                alerts.disconnect(c)
+                c.execute("DELETE FROM connection_checks WHERE name='github'")
+        return {'ok':True}
+
+    def farewell(change):
+        if alerts.settings():
+            text=f"GitHub alerts were {change} by {g.person or g.email.split('@')[0]}"
+            alerts.farewell(text)
+            alert(text,actor(g.email,g.person))
+
+    @web.get('/github/created')
+    def github_created():
+        require_owner()
+        state=creating.get('state','')
+        if (not state or creating['sid']!=g.sid or creating['expires']<=g.now
+                or not secrets.compare_digest(state.encode(),request.args.get('state','').encode())):
+            abort(403)
+        creating.clear()
+        farewell('moved')
+        try:
+            slug=alerts.create(request.args.get('code',''))
+        except ValueError as exc:
+            mark('github',False,str(exc))
+            return redirect('/#connections')
+        mark('github',False,'Install the app on one private repository to finish.')
+        with app.db() as c:
+            log(c,'GitHub alerts created')
+        return redirect(f'https://github.com/apps/{slug}/installations/new')
+
+    @web.get('/github/installed')
+    def github_installed():
+        require_owner()
+        try:
+            alerts.attach()
+            mark('github',True)
+            alerts.wake.set()
+        except ValueError as exc:
+            mark('github',False,str(exc))
+        return redirect('/#connections')
+
     # Signed opt-out links work without an account.
     def signature(email,purpose='unsubscribe'):
         return hmac.new(os.environ['FACTOR_KEY'].encode(),purpose.encode()+b':'+email.encode(),hashlib.sha256).hexdigest()[:32]
@@ -559,11 +697,14 @@ def build():
         if request.method=='GET':  # Mail scanners open links, so opting out takes a click.
             return shell % '<h1>Unsubscribe</h1><p>Stop all further emails to this address.</p><button>Unsubscribe</button>'
         app.action('/api/suppress',{'email':email})
+        with app.db() as c:
+            github_alerts.add(c,'A contact unsubscribed')
         return shell % '<h1>You are unsubscribed</h1><p>We will not email this address again.</p>'
 
     def notify(subject,message):
         """Tell every owner, using the first sending account that works."""
         with app.db() as c:
+            github_alerts.add(c,message)
             people=[r[0] for r in c.execute('SELECT email,active FROM users') if r[1] and (r[0]==owner or not owner_only(c))]
         def deliver():
             for account in smtp_accounts():
@@ -606,7 +747,11 @@ def build():
             options.append(draft)
         return options
 
-    finder=web.finder=leads.Finder(active_ai,search_key,suggest)
+    def search_done(text):
+        with app.db() as c:
+            github_alerts.add(c,text)
+
+    finder=web.finder=leads.Finder(active_ai,search_key,suggest,search_done)
 
     @web.get('/api/chat')
     def chat_feed():
@@ -849,13 +994,14 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
         data.update(role=g.role)
         with app.db() as c:
             data['lists']=[dict(r) for r in c.execute('SELECT name,COUNT(*) AS size FROM lists GROUP BY name ORDER BY name')]
-            data['has_passkey']=bool(c.execute('SELECT cred FROM users WHERE email=?',(g.email,)).fetchone()[0])
+            data['has_passkey']=bool(c.execute('SELECT 1 FROM passkeys WHERE email=? AND person=?',(g.email,g.person)).fetchone())
             checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
         data['requests']=client_requests.listing()
         data['search']=bool(search_key())
         data['intake']={'ready':len(intake_secret())>=32,'server':bool(os.getenv('INTAKE_SECRET'))}
+        data['github']={'connected':'repo' in (linked:=alerts.settings()),'started':bool(linked),'repo':linked.get('repo'),'check':checks.get('github')}
         data['mailboxes']=[]
         for account in smtp_accounts():
             email=account['email']
@@ -927,59 +1073,71 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 return {'next':'/login'}
             if op=='list':
                 c.execute("DELETE FROM sessions WHERE seen<=? OR started<=?",(g.now-IDLE,g.now-LONGEST))
-                scope = () if g.role=='owner' else (g.email,)
-                where = '' if not scope else ' WHERE email=?'
-                def rows(sql):
-                    return [dict(r) for r in c.execute(sql,scope)]
+                require_owner()
+                def rows(sql,*args):
+                    return [dict(r) for r in c.execute(sql,args)]
                 return dict(current=g.sid,owner=g.role=='owner',main=owner,only=owner_only(c),email=g.email,
-                    invitations=rows('SELECT email,role,expires FROM invitations') if g.role=='owner' else [],
-                    accounts=rows('SELECT email,role,active,cred IS NOT NULL AS passkey,last_step>0 AS fallback FROM users'+where),
-                    sessions=rows('SELECT id,email,ip,device,seen FROM sessions'+where),
-                    events=rows('SELECT * FROM events'+where+' ORDER BY rowid DESC LIMIT 100'))
+                    person=g.person,limit=MAX_PEOPLE,
+                    shared=rows('SELECT email,hash IS NOT NULL AS active FROM shared_password')[0],
+                    links=rows('SELECT name,expires FROM links'),
+                    people=rows("SELECT person AS name,COUNT(*) AS devices FROM passkeys WHERE person<>'' GROUP BY person ORDER BY person"),
+                    accounts=rows('SELECT email,role,active,EXISTS(SELECT 1 FROM passkeys k WHERE k.email=users.email AND (k.email<>? OR k.person=?)) AS passkey,last_step>0 AS fallback FROM users',g.email,g.person),
+                    sessions=rows('SELECT id,email,person,ip,device,seen FROM sessions'),
+                    events=rows('SELECT * FROM events ORDER BY rowid DESC LIMIT 100'))
             if not g.fresh:
                 return {'error':'Sign in again to confirm this change.'},428
             result={}
             target=p.get('email','').lower().strip()
             if op=='register':
-                return challenge(c,g.sid,registration_options(g.email))
-            if op in ('codes','remove-passkey') and not c.execute(
-                    'SELECT last_step FROM users WHERE email=?',(g.email,)).fetchone()[0]:
-                abort(403)
+                return challenge(c,g.sid,registration_options(g.email,g.person))
+            if op in ('codes','remove-passkey') and (g.person or not c.execute(
+                    'SELECT last_step FROM users WHERE email=?',(g.email,)).fetchone()[0]):
+                abort(403)  # Only the owner has another way in.
             if op=='finish':
                 try:
                     cred,pub,count=register(c,p,g.sid)
                 except Exception:
                     abort(403)
-                save_key(c,g.email,cred,pub,count)
+                save_key(c,g.email,cred,pub,count,g.person)
             elif op=='codes':
                 codes=[secrets.token_hex(10) for _ in range(8)]
                 c.execute('UPDATE users SET recovery=? WHERE email=?',(json.dumps(list(map(digest,codes))),g.email))
                 result={'secret':'\n'.join(codes)}
             elif op=='remove-passkey':
                 c.execute('UPDATE users SET cred=NULL,pub=NULL WHERE email=?',(g.email,))
-                c.execute('DELETE FROM passkeys WHERE email=?',(g.email,))
+                c.execute("DELETE FROM passkeys WHERE email=? AND person=''",(g.email,))
             elif op=='revoke':
                 c.execute('DELETE FROM sessions WHERE id=? AND (email=? OR ?="owner")',(p['id'],g.email,g.role))
             elif op=='all':
-                c.execute('DELETE FROM sessions WHERE email=?',(g.email,))
+                c.execute('DELETE FROM sessions WHERE email=? AND person=?',(g.email,g.person))
                 session.clear()
                 result={'next':'/login'}
-            elif g.role=='owner' and target not in (owner,g.email) and app.EMAIL.fullmatch(target):
+            elif op in ('new-password','password-off'):
+                require_owner()
+                password='-'.join(''.join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(5)) if op=='new-password' else ''
+                c.execute('UPDATE shared_password SET hash=?',(scramble(password) if password else None,))
+                c.execute('DELETE FROM sessions WHERE person=? AND id<>?',(SHARED,g.sid if password else ''))
+                result={'secret':password} if password else {}
+            elif op in ('invite','cancel','remove-person'):
+                require_owner()
+                target=known_name(c,p.get('name'))
+                if not target:
+                    return {'error':'Enter a name of up to 40 characters.'},400
                 if op=='invite':
-                    if owner_only(c) and p.get('enable_team') is not True:
-                        abort(403)
-                    if len(target)>254:
-                        abort(403)
-                    if c.execute('SELECT 1 FROM users WHERE email=? AND active=0',(target,)).fetchone():
-                        return {'error':'This account is suspended. Enable it first.'},409
-                    c.execute('UPDATE team_policy SET only_owner=0')
+                    if seats(c,'name:'+target)>=MAX_PEOPLE:
+                        return {'error':FULL},409
                     key=secrets.token_urlsafe(32)
-                    c.execute('INSERT OR REPLACE INTO invitations VALUES(?,?,?,?)',
-                              (target,'owner',digest(key),g.now+86400))
-                    result={'secret':origin+'/login#invite='+key}
-                elif op=='cancel':
-                    c.execute('DELETE FROM invitations WHERE email=?',(target,))
-                elif op in ('suspend','enable'):
+                    c.execute('INSERT OR REPLACE INTO links VALUES(?,?,?)',(target,digest(key),g.now+86400))
+                    result={'secret':origin+'/login#invite='+key,'name':target}
+                else:
+                    c.execute('DELETE FROM links WHERE name=?',(target,))
+                    if op=='remove-person':
+                        c.execute('DELETE FROM passkeys WHERE person=?',(target,))
+                        c.execute('DELETE FROM sessions WHERE person=?',(target,))
+            elif g.role=='owner' and target not in (owner,g.email) and app.EMAIL.fullmatch(target):
+                if op in ('suspend','enable'):
+                    if op=='enable' and seats(c,target)>=MAX_PEOPLE:
+                        return {'error':FULL},409
                     if op=='enable' and owner_only(c):
                         if p.get('enable_team') is not True:
                             abort(403)
@@ -988,12 +1146,12 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 elif op=='remove':
                     c.execute('DELETE FROM users WHERE email=?',(target,))
                     c.execute('DELETE FROM passkeys WHERE email=?',(target,))
-                    c.execute('DELETE FROM invitations WHERE email=?',(target,))
                 else:
                     abort(403)
                 c.execute('DELETE FROM sessions WHERE email=?',(target,))
             else:
                 abort(403)
-            log(c,op+' '+target)
+            log(c,{'invite':'Access link created for','cancel':'Access link cancelled for','remove-person':'Access removed for',
+                   'new-password':'Shared password changed','password-off':'Shared password turned off'}.get(op,op)+' '+target)
             return result
     return web

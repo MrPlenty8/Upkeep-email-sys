@@ -7,4 +7,4 @@ for file in test_*.py check_*.py owner_pair.py; do
     mounts+=(--mount "type=bind,src=$PWD/$file,dst=/srv/$file,readonly")
 done
 docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev \
-    "${mounts[@]}" "$1" python -B -m unittest -v test_app check_hosted check_go check_workspace check_team check_panel check_pair check_secure check_autopilot check_requests check_leads
+    "${mounts[@]}" "$1" python -B -m unittest -v test_app check_hosted check_go check_workspace check_team check_panel check_pair check_secure check_autopilot check_requests check_leads check_github
