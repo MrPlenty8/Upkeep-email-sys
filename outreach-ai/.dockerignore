@@ -5,6 +5,8 @@
 !requirements.txt
 !login.html
 !secure.py
+!staff_permissions.py
+!operations.html
 !security.html
 !signin.html
 !ai-panel.html

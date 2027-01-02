@@ -1,0 +1,419 @@
+--- /dev/null
++++ b/app/Config/Outreach.php
+@@ -0,0 +1,11 @@
++<?php
++namespace Config;
++use CodeIgniter\Config\BaseConfig;
++
++class Outreach extends BaseConfig
++{
++    public bool $enabled = false;
++    public string $endpoint = 'https://outreach.2-25-240-90.sslip.io/intake/requests';
++    public string $secret = '';
++    public int $maxAttempts = 12;
++}
+--- /dev/null
++++ b/app/Database/Migrations/2027-01-01-000004_CreateEnquiryOutbox.php
+@@ -0,0 +1,29 @@
++<?php
++namespace App\Database\Migrations;
++use CodeIgniter\Database\Migration;
++
++class CreateEnquiryOutbox extends Migration
++{
++    public function up()
++    {
++        $this->db->query("CREATE TABLE IF NOT EXISTS enquiry_outbox (
++            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
++            request_id BIGINT UNSIGNED NOT NULL UNIQUE,
++            event_id VARCHAR(64) NOT NULL UNIQUE,
++            payload_json TEXT NOT NULL,
++            status VARCHAR(16) NOT NULL DEFAULT 'pending',
++            attempts INT UNSIGNED NOT NULL DEFAULT 0,
++            next_attempt_at DATETIME NOT NULL,
++            lease_until DATETIME NULL,
++            lease_token CHAR(32) NULL,
++            last_code INT NULL,
++            last_error VARCHAR(200) NULL,
++            delivered_at DATETIME NULL,
++            created_at DATETIME NOT NULL,
++            updated_at DATETIME NOT NULL,
++            INDEX outbox_due (status,next_attempt_at),
++            CONSTRAINT outbox_request FOREIGN KEY (request_id) REFERENCES shipment_requests(id)
++        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
++    }
++    public function down() { $this->forge->dropTable('enquiry_outbox', true); }
++}
+--- /dev/null
++++ b/app/Services/OutreachClient.php
+@@ -0,0 +1,17 @@
++<?php
++namespace App\Services;
++
++class OutreachClient
++{
++    public function send(string $endpoint, string $secret, string $body): array
++    {
++        $stamp=(string)time();
++        $signature=hash_hmac('sha256',$stamp.'.'.$body,$secret);
++        $reply=service('curlrequest')->request('POST',$endpoint,[
++            'body'=>$body,'headers'=>['Content-Type'=>'application/json','Accept'=>'application/json',
++                'X-Upkip-Timestamp'=>$stamp,'X-Upkip-Signature'=>$signature],
++            'timeout'=>15,'connect_timeout'=>5,'http_errors'=>false,'allow_redirects'=>false,'verify'=>true,
++        ]);
++        return ['status'=>$reply->getStatusCode(),'body'=>json_decode($reply->getBody(),true)];
++    }
++}
+--- /dev/null
++++ b/app/Services/EnquiryOutbox.php
+@@ -0,0 +1,96 @@
++<?php
++namespace App\Services;
++use Config\Outreach;
++
++class EnquiryOutbox
++{
++    private $db;
++    public function __construct(private ?OutreachClient $client=null) { $this->db=db_connect(); }
++    private function now(): string { return gmdate('Y-m-d H:i:s'); }
++
++    // Called inside the same transaction as the enquiry insert. No network I/O here.
++    public function enqueue(array $r): void
++    {
++        $p=json_decode($r['payload_json'],true,512,JSON_THROW_ON_ERROR);
++        $event='upkip-'.$r['request_key'];
++        $data=['schema_version'=>1,'type'=>'request.created','event_id'=>$event,'request'=>[
++            'id'=>$event,'ref'=>$r['reference'],'submitted_at'=>str_replace(' ','T',$r['created_at']).'Z',
++            'contact'=>['name'=>$p['name'],'company'=>'','email'=>$p['email'],'phone'=>$p['phone'],
++                'preferred_channel'=>$p['email']!==''?'email':'phone'],
++            // Permission to reply about this enquiry never grants marketing permission.
++            'consent'=>['email'=>$p['email']!=='','sms'=>false,'whatsapp'=>$p['phone']!=='','marketing'=>false],
++            'destination'=>['city'=>$p['city'],'country'=>'','address'=>''],
++            'required_date'=>'','currency'=>'','details'=>$p['details'],
++            'items'=>[['description'=>$p['item'],'quantity'=>$p['quantity'],'unit'=>'','specifications'=>'']],
++            'file_count'=>0,'admin_url'=>rtrim(config('App')->baseURL,'/').'/staff/requests/'.$r['id'],
++        ]];
++        if(!$this->db->table('enquiry_outbox')->insert(['request_id'=>$r['id'],'event_id'=>$event,
++            'payload_json'=>json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
++            'next_attempt_at'=>$this->now(),'created_at'=>$this->now(),'updated_at'=>$this->now()])) {
++            throw new \RuntimeException('Unable to queue enquiry.');
++        }
++    }
++    public static function configured(Outreach $config): bool
++    {
++        $url=parse_url($config->endpoint);
++        return $config->enabled && strlen($config->secret)>=32 && is_array($url)
++            && ($url['scheme']??'')==='https' && !empty($url['host'])
++            && ($url['path']??'')==='/intake/requests' && !isset($url['user']) && !isset($url['pass'])
++            && !isset($url['query']) && !isset($url['fragment'])
++            && (!isset($url['port']) || $url['port']===443);
++    }
++    public function work(int $limit=3): array
++    {
++        $config=config(Outreach::class);
++        if(!self::configured($config))return ['paused'=>true,'delivered'=>0,'pending'=>0,'blocked'=>0];
++        $result=['paused'=>false,'delivered'=>0,'pending'=>0,'blocked'=>0];
++        $rows=$this->db->table('enquiry_outbox')->whereIn('status',['pending','retry','sending'])
++            ->where('next_attempt_at <=',$this->now())->groupStart()->where('lease_until',null)
++            ->orWhere('lease_until <',$this->now())->groupEnd()->orderBy('id')->limit(max(1,min(3,$limit)))->get()->getResultArray();
++        foreach($rows as $row){
++            $token=bin2hex(random_bytes(16));
++            $claimed=$this->db->table('enquiry_outbox')->where('id',$row['id'])->whereIn('status',['pending','retry','sending'])
++                ->where('next_attempt_at <=',$this->now())->groupStart()->where('lease_until',null)
++                ->orWhere('lease_until <',$this->now())->groupEnd()
++                ->set('attempts','attempts + 1',false)->update(['status'=>'sending','lease_token'=>$token,
++                    'lease_until'=>gmdate('Y-m-d H:i:s',time()+90),'updated_at'=>$this->now()]);
++            if(!$claimed || $this->db->affectedRows()!==1)continue;
++            $attempt=(int)$row['attempts']+1;
++            $values=['lease_until'=>null,'lease_token'=>null,'updated_at'=>$this->now()];
++            $code=null;$error='Network failure or uncertain delivery.';$delivered=false;$permanent=false;
++            if($attempt<=max(1,$config->maxAttempts)){
++                try{
++                    $reply=($this->client??=new OutreachClient())->send($config->endpoint,$config->secret,$row['payload_json']);
++                    $code=(int)$reply['status'];$body=$reply['body'];
++                    $expected=json_decode($row['payload_json'],true)['request'];
++                    $delivered=in_array($code,[200,201],true) && is_array($body) && ($body['accepted']??false)===true
++                        && ($body['id']??'')===$expected['id'] && ($body['ref']??'')===$expected['ref'];
++                    $permanent=$code>=400 && $code<500 && !in_array($code,[408,425,429],true);
++                    $error=$permanent?'Backend rejected enquiry (HTTP '.$code.'). Check configuration or payload.':'Backend unavailable or acknowledgement did not match.';
++                }catch(\Throwable){ /* Retain only a safe, non-PII error; response bodies and secrets stay private. */ }
++            }
++            if($delivered){$values+=['status'=>'delivered','delivered_at'=>$this->now(),'last_code'=>$code,'last_error'=>null];$result['delivered']++;}
++            elseif($permanent || $attempt>=max(1,$config->maxAttempts)){
++                $values+=['status'=>'blocked','last_code'=>$code,'last_error'=>$error];$result['blocked']++;
++            }else{
++                $delay=min(21600,60*(2**min(10,$attempt-1)))+random_int(0,30);
++                $values+=['status'=>'retry','next_attempt_at'=>gmdate('Y-m-d H:i:s',time()+$delay),'last_code'=>$code,'last_error'=>$error];$result['pending']++;
++            }
++            $this->db->table('enquiry_outbox')->where('id',$row['id'])->where('lease_token',$token)->update($values);
++        }
++        return $result;
++    }
++    public function retry(int $id,string $actor): bool
++    {
++        $this->db->transBegin();
++        try{
++            $this->db->table('enquiry_outbox')->where('id',$id)->whereIn('status',['blocked','retry'])
++                ->update(['status'=>'pending','attempts'=>0,'next_attempt_at'=>$this->now(),'last_error'=>null,'lease_until'=>null,'lease_token'=>null,'updated_at'=>$this->now()]);
++            $changed=$this->db->affectedRows()===1;
++            if($changed){$r=$this->db->table('enquiry_outbox')->where('id',$id)->get()->getRowArray();
++                (new Workflow())->audit((int)$r['request_id'],'outreach.retry',$actor);}
++            if(!$this->db->transStatus())throw new \RuntimeException('Retry could not be saved.');
++            $this->db->transCommit();return $changed;
++        }catch(\Throwable $e){$this->db->transRollback();throw $e;}
++    }
++}
+--- /dev/null
++++ b/app/Commands/WorkEnquiries.php
+@@ -0,0 +1,19 @@
++<?php
++namespace App\Commands;
++use CodeIgniter\CLI\BaseCommand;
++use CodeIgniter\CLI\CLI;
++use App\Services\EnquiryOutbox;
++
++class WorkEnquiries extends BaseCommand
++{
++    protected $group='UPKIP';
++    protected $name='upkip:enquiries';
++    protected $description='Deliver queued enquiries to Outreach. Run every minute; safe to overlap.';
++    public function run(array $params)
++    {
++        $r=(new EnquiryOutbox())->work();
++        CLI::write($r['paused']?'Enquiry delivery paused: enable and configure Outreach.':
++            $r['delivered'].' delivered; '.$r['pending'].' awaiting retry; '.$r['blocked'].' blocked.');
++        return $r['blocked']?EXIT_ERROR:EXIT_SUCCESS;
++    }
++}
+--- /dev/null
++++ b/app/Commands/QueueExistingEnquiries.php
+@@ -0,0 +1,32 @@
++<?php
++namespace App\Commands;
++use CodeIgniter\CLI\BaseCommand;
++use CodeIgniter\CLI\CLI;
++use App\Services\EnquiryOutbox;
++
++class QueueExistingEnquiries extends BaseCommand
++{
++    protected $group='UPKIP';
++    protected $name='upkip:enquiries-backfill';
++    protected $description='Queue up to 100 existing enquiries not yet in the outbox. Repeat until zero.';
++    public function run(array $params)
++    {
++        $db=db_connect();$count=0;
++        $rows=$db->table('shipment_requests r')->select('r.*')->join('enquiry_outbox o','o.request_id=r.id','left')
++            ->where('o.id',null)->orderBy('r.id')->limit(100)->get()->getResultArray();
++        foreach($rows as $row){
++            $db->transBegin();
++            try{
++                // The request row serializes concurrent backfills without a network call.
++                $db->query('SELECT id FROM shipment_requests WHERE id=? FOR UPDATE',[$row['id']]);
++                if(!$db->table('enquiry_outbox')->where('request_id',$row['id'])->countAllResults()){
++                    (new EnquiryOutbox())->enqueue($row);$count++;
++                }
++                if(!$db->transStatus())throw new \RuntimeException('Backfill failed.');
++                $db->transCommit();
++            }catch(\Throwable $e){$db->transRollback();throw $e;}
++        }
++        CLI::write($count.' existing enquiries queued. Delivery remains controlled by Outreach configuration.');
++        return EXIT_SUCCESS;
++    }
++}
+--- a/app/Services/Workflow.php
++++ b/app/Services/Workflow.php
+@@ -53,8 +53,14 @@
+         $existing=$this->db->table('shipment_requests')->where('request_key',$key)->get()->getRowArray();
+         if(!$existing){
+             $row=['reference'=>'UPK-'.strtoupper(bin2hex(random_bytes(8))),'request_key'=>$key,'payload_hash'=>$hash,'payload_json'=>$json,'status'=>'requested','created_at'=>$this->now(),'updated_at'=>$this->now()];
+-            try {$this->must($this->db->table('shipment_requests')->insert($row));$id=(int)$this->db->insertID();$this->audit($id,'enquiry.received','visitor');return $this->request($id);}
+-            catch(\Throwable $e){$existing=$this->db->table('shipment_requests')->where('request_key',$key)->get()->getRowArray();if(!$existing)throw $e;}
++            $this->db->transBegin();
++            try {
++                $this->must($this->db->table('shipment_requests')->insert($row));$id=(int)$this->db->insertID();
++                $this->audit($id,'enquiry.received','visitor');
++                $created=$this->request($id);(new EnquiryOutbox())->enqueue($created);
++                $this->must($this->db->transStatus());$this->must($this->db->transCommit());return $created;
++            }
++            catch(\Throwable $e){$this->db->transRollback();$this->db->resetTransStatus();$existing=$this->db->table('shipment_requests')->where('request_key',$key)->get()->getRowArray();if(!$existing)throw $e;}
+         }
+         if(!hash_equals($existing['payload_hash'],$hash))throw new WorkflowException('This submission ID belongs to different answers. Reload the form before sending.',409);
+         return $existing;
+--- a/app/Controllers/Staff.php
++++ b/app/Controllers/Staff.php
+@@ -7,6 +7,22 @@
+ class Staff extends BaseController
+ {
+     protected $helpers=['url','form'];
++    public function deliveries(): string
++    {
++        $page=max(1,min(10000,(int)$this->request->getGet('page')));
++        $db=db_connect();
++        $rows=$db->table('enquiry_outbox o')->select('o.*,r.reference')->join('shipment_requests r','r.id=o.request_id')
++            ->orderBy('o.id','DESC')->limit(30,($page-1)*30)->get()->getResultArray();
++        $counts=$db->table('enquiry_outbox')->select('status,COUNT(*) AS total',false)->groupBy('status')->get()->getResultArray();
++        return view('staff_deliveries',['rows'=>$rows,'counts'=>$counts,'page'=>$page,
++            'ready'=>\App\Services\EnquiryOutbox::configured(config(\Config\Outreach::class))]);
++    }
++    public function retryDelivery(string $id)
++    {
++        try{(new \App\Services\EnquiryOutbox())->retry((int)$id,config(Upkip::class)->adminEmail);}
++        catch(\Throwable){session()->setFlashdata('error','Retry could not be saved.');}
++        return redirect()->to(site_url('staff/deliveries'));
++    }
+     public function login(): string { return view('staff_login'); }
+     public function authenticate()
+     {
+--- a/app/Config/Routes.php
++++ b/app/Config/Routes.php
+@@ -20,6 +20,8 @@
+ $routes->post('staff/logout', 'Staff::logout', ['filter'=>'staffauth']);
+ $routes->group('staff', ['filter'=>'staffauth'], static function($routes){
+     $routes->get('/', 'Staff::index');
++    $routes->get('deliveries', 'Staff::deliveries');
++    $routes->post('deliveries/(:num)/retry', 'Staff::retryDelivery/$1');
+     $routes->get('requests/(:num)', 'Staff::detail/$1');
+     $routes->post('requests/(:num)/tracking-link', 'Staff::trackingLink/$1');
+     $routes->post('requests/(:num)/tracking-update', 'Staff::trackingUpdate/$1');
+--- a/app/Views/staff_list.php
++++ b/app/Views/staff_list.php
+@@ -1,6 +1,7 @@
+ <?= $this->extend('layout') ?><?= $this->section('content') ?>
+ <div class="heading"><h1>Shipment enquiries</h1><form method="post" action="<?= site_url('staff/logout') ?>"><?= csrf_field() ?><button class="light">Sign out</button></form></div>
+ <p>Prepare a quotation for an enquiry, share its secure approval link, then track payment and invoicing.</p>
++<p><a href="<?= site_url('staff/deliveries') ?>">Backend enquiry delivery status</a></p>
+ <section class="card"><div class="table-wrap"><table><thead><tr><th>Reference</th><th>Customer</th><th>Status</th><th>Received (UTC)</th></tr></thead><tbody>
+ <?php foreach($rows as $r): $p=json_decode($r['payload_json'],true); ?><tr><td><a href="<?= site_url('staff/requests/'.$r['id']) ?>"><?= esc($r['reference']) ?></a></td><td><?= esc($p['name']) ?></td><td><?= esc(str_replace('_',' ',$r['status'])) ?></td><td><?= esc($r['created_at']) ?></td></tr><?php endforeach ?>
+ <?php if(!$rows): ?><tr><td colspan="4">No enquiries yet. Submit a shipment enquiry from the website to get started.</td></tr><?php endif ?>
+--- /dev/null
++++ b/app/Views/staff_deliveries.php
+@@ -0,0 +1,10 @@
++<?= $this->extend('layout') ?><?= $this->section('content') ?>
++<p><a href="<?= site_url('staff') ?>">← All enquiries</a></p><h1>Backend enquiry delivery</h1>
++<p><?= $ready?'Delivery is configured. The scheduled worker sends queued enquiries.':'Delivery is paused. Enquiries remain safely queued until Outreach is configured.' ?></p>
++<p><?php foreach($counts as $count): ?><?= esc($count['status']) ?>: <?= (int)$count['total'] ?> · <?php endforeach ?></p>
++<section class="card"><div class="table-wrap"><table><thead><tr><th>Enquiry</th><th>Delivery</th><th>Attempts</th><th>Next attempt (UTC)</th><th>Details</th></tr></thead><tbody>
++<?php foreach($rows as $row): ?><tr><td><a href="<?= site_url('staff/requests/'.$row['request_id']) ?>"><?= esc($row['reference']) ?></a></td><td><?= esc($row['status']) ?></td><td><?= (int)$row['attempts'] ?></td><td><?= in_array($row['status'],['pending','retry'],true)?esc($row['next_attempt_at']):'—' ?></td><td><?= esc($row['last_error']??'') ?>
++<?php if(in_array($row['status'],['retry','blocked'],true)): ?><form method="post" action="<?= site_url('staff/deliveries/'.$row['id'].'/retry') ?>"><?= csrf_field() ?><button>Queue another attempt</button></form><?php endif ?></td></tr><?php endforeach ?>
++<?php if(!$rows): ?><tr><td colspan="5">No queued enquiries.</td></tr><?php endif ?></tbody></table></div></section>
++<nav aria-label="Delivery pages"><?php if($page>1): ?><a href="<?= site_url('staff/deliveries?page='.($page-1)) ?>">Previous</a> · <?php endif ?><a href="<?= site_url('staff/deliveries?page='.($page+1)) ?>">Next page</a></nav>
++<?= $this->endSection() ?>
+--- /dev/null
++++ b/tests/workflow/OutboxTest.php
+@@ -0,0 +1,105 @@
++<?php
++namespace Tests\Workflow;
++use App\Services\EnquiryOutbox;
++use App\Services\OutreachClient;
++use App\Services\Workflow;
++use CodeIgniter\Test\CIUnitTestCase;
++use Config\Outreach;
++
++final class OutboxTest extends CIUnitTestCase
++{
++    private Outreach $config;
++    private array $original;
++    protected function setUp(): void
++    {
++        parent::setUp();$this->db=db_connect();
++        if(ENVIRONMENT!=='testing'||!str_ends_with($this->db->database,'_testing'))throw new \RuntimeException('Dedicated test database required.');
++        service('migrations')->setNamespace('App')->latest();
++        $this->db->table('enquiry_outbox')->emptyTable();
++        $this->config=config(Outreach::class);$this->original=get_object_vars($this->config);
++        $this->config->enabled=true;$this->config->secret=str_repeat('x',40);
++        $this->config->endpoint='https://backend.example/intake/requests';$this->config->maxAttempts=3;
++    }
++    protected function tearDown(): void
++    {
++        foreach($this->original as $k=>$v)$this->config->$k=$v;
++        parent::tearDown();
++    }
++    private function input(): array { return ['id'=>bin2hex(random_bytes(16)),'item'=>'Steel, bolts','quantity'=>'2','city'=>'Lubumbashi','name'=>'Outbox test','phone'=>'+27 61 515 6856']; }
++    private function create(): array { (new Workflow())->createRequest($this->input());return $this->db->table('enquiry_outbox')->get()->getRowArray(); }
++    private function row(): array { return $this->db->table('enquiry_outbox')->get()->getRowArray(); }
++    private function due(): void { $this->db->table('enquiry_outbox')->update(['next_attempt_at'=>'2000-01-01 00:00:00']); }
++    private function client(callable $callback): OutreachClient
++    {
++        return new class($callback) extends OutreachClient {
++            public function __construct(private $callback){}
++            public function send(string $endpoint,string $secret,string $body): array { return ($this->callback)($body); }
++        };
++    }
++    public function testSubmissionAndRetryProduceOneImmutableEvent(): void
++    {
++        $input=$this->input();$w=new Workflow();$a=$w->createRequest($input);$b=$w->createRequest($input);
++        self::assertSame($a['id'],$b['id']);self::assertSame(1,$this->db->table('enquiry_outbox')->countAllResults());
++        $event=json_decode($this->row()['payload_json'],true);self::assertSame('',$event['request']['contact']['email']);
++        self::assertFalse($event['request']['consent']['marketing']);self::assertSame('Steel, bolts',$event['request']['items'][0]['description']);
++    }
++    public function testOutboxFailureRollsBackEnquiryAndAudit(): void
++    {
++        $input=$this->input();$this->db->query('RENAME TABLE enquiry_outbox TO enquiry_outbox_unavailable');
++        try{try{(new Workflow())->createRequest($input);self::fail('Should not accept an unqueued enquiry.');}catch(\Throwable $e){if($e instanceof \PHPUnit\Framework\AssertionFailedError)throw $e;}
++            self::assertSame(0,$this->db->table('shipment_requests')->where('request_key',$input['id'])->countAllResults());
++        }finally{$this->db->query('RENAME TABLE enquiry_outbox_unavailable TO enquiry_outbox');}
++    }
++    public function testLostAcknowledgementRetriesIdenticalBody(): void
++    {
++        $r=$this->create();$bodies=[];
++        $client=$this->client(function($body)use(&$bodies){$bodies[]=$body;if(count($bodies)===1)throw new \RuntimeException('Timeout after remote commit');
++            $p=json_decode($body,true)['request'];return ['status'=>200,'body'=>['accepted'=>true,'duplicate'=>true,'id'=>$p['id'],'ref'=>$p['ref']]];});
++        $worker=new EnquiryOutbox($client);self::assertSame(1,$worker->work()['pending']);
++        self::assertSame('retry',$this->row()['status']);self::assertSame(0,$worker->work()['delivered']);
++        $this->due();self::assertSame(1,$worker->work()['delivered']);self::assertSame($bodies[0],$bodies[1]);
++        self::assertSame('delivered',$this->row()['status']);self::assertSame(0,$worker->work()['delivered']);
++    }
++    public function testConflictBlocksAndManualReplayKeepsPayload(): void
++    {
++        $original=$this->create();$worker=new EnquiryOutbox($this->client(fn()=>['status'=>409,'body'=>['error'=>'Changed payload']]));
++        self::assertSame(1,$worker->work()['blocked']);self::assertSame('blocked',$this->row()['status']);
++        self::assertTrue($worker->retry((int)$original['id'],'test-staff'));self::assertSame($original['payload_json'],$this->row()['payload_json']);
++        self::assertSame('pending',$this->row()['status']);
++    }
++    public function testWrongAcknowledgementAndExhaustionNeverMarkDelivered(): void
++    {
++        $this->create();$this->config->maxAttempts=1;
++        $worker=new EnquiryOutbox($this->client(fn()=>['status'=>200,'body'=>['accepted'=>true,'id'=>'wrong','ref'=>'wrong']]));
++        self::assertSame(1,$worker->work()['blocked']);self::assertNull($this->row()['delivered_at']);
++    }
++    public function testDisabledDeliveryAndActiveLeaseDoNotSend(): void
++    {
++        $this->create();$client=$this->client(function(){self::fail('Should not send');});$worker=new EnquiryOutbox($client);
++        $this->config->enabled=false;self::assertTrue($worker->work()['paused']);self::assertSame('pending',$this->row()['status']);
++        $this->config->enabled=true;$this->db->table('enquiry_outbox')->update(['status'=>'sending','lease_until'=>gmdate('Y-m-d H:i:s',time()+60)]);
++        self::assertSame(0,$worker->work()['delivered']);
++    }
++    public function testEndpointCannotUseHttpCredentialsOrRedirectPaths(): void
++    {
++        foreach(['http://backend.example/intake/requests','https://user@backend.example/intake/requests','https://backend.example/other'] as $url){
++            $this->config->endpoint=$url;self::assertFalse(EnquiryOutbox::configured($this->config));
++        }
++    }
++    public function testOverlappingWorkerCannotSendClaimedRow(): void
++    {
++        $this->create();$calls=0;
++        $client=$this->client(function($body)use(&$calls){$calls++;
++            $other=new EnquiryOutbox($this->client(function(){self::fail('Second worker sent leased row.');}));
++            self::assertSame(0,$other->work()['delivered']);$p=json_decode($body,true)['request'];
++            return ['status'=>201,'body'=>['accepted'=>true,'id'=>$p['id'],'ref'=>$p['ref']]];
++        });
++        self::assertSame(1,(new EnquiryOutbox($client))->work()['delivered']);self::assertSame(1,$calls);
++    }
++    public function testExpiredLeaseAndRateLimitAreRecoverable(): void
++    {
++        $this->create();$this->db->table('enquiry_outbox')->update(['status'=>'sending','lease_until'=>'2000-01-01 00:00:00','lease_token'=>str_repeat('a',32)]);
++        $worker=new EnquiryOutbox($this->client(fn()=>['status'=>429,'body'=>null]));
++        self::assertSame(1,$worker->work()['pending']);self::assertSame('retry',$this->row()['status']);self::assertNull($this->row()['lease_token']);
++    }
++}
+--- a/tests/workflow/WorkflowTest.php
++++ b/tests/workflow/WorkflowTest.php
+@@ -22,7 +22,7 @@
+         $db=db_connect();
+         if(ENVIRONMENT!=='testing'||!str_ends_with($db->database,'_testing'))throw new \RuntimeException('Only a dedicated *_testing database may be used.');
+         service('migrations')->setNamespace('App')->latest();
+-        foreach(['payment_events','workflow_audit','quotation_drafts','payment_checkouts','shipment_requests'] as $table)$db->table($table)->emptyTable();
++        foreach(['enquiry_outbox','payment_events','workflow_audit','quotation_drafts','payment_checkouts','shipment_requests'] as $table)$db->table($table)->emptyTable();
+         $this->books=new FakeBooks();$this->yoco=new FakeYoco();$this->workflow=new Workflow($this->books,$this->yoco);
+         $this->r=$this->workflow->createRequest(['item'=>'Steel','quantity'=>'2.5','city'=>'Lubumbashi','name'=>'Workflow test','email'=>'workflow@example.invalid','id'=>bin2hex(random_bytes(16))]);
+         $this->books->quote=['estimate_id'=>'1001','estimate_number'=>'EST-1001','customer_id'=>'1002','customer_name'=>'Workflow test',

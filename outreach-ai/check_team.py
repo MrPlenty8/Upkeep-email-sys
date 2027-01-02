@@ -61,11 +61,11 @@ class Team(unittest.TestCase):
         sam = self.join(token, b'sam')
         self.assertEqual(self.post('auth/join-options', invite=token).status_code, 403)  # works once
         team = self.post('security/list').json
-        self.assertEqual((team['email'], team['person'], team['owner']), ('owner@example.com', 'Sam', True))
-        self.assertEqual(team['people'], [{'name': 'Sam', 'devices': 1}])
+        self.assertEqual((team['email'], team['person'], team['owner']), ('owner@example.com', 'Sam', False))
+        self.assertEqual(team['people'], [])  # Staff cannot inspect other identities.
         self.assertEqual(len(team['accounts']), 1)
-        self.assertIn('Sam · owner@example.com', {e['email'] for e in team['events']})
-        self.assertIn('smtpForm', self.client.get('/', base_url='https://example.com').text)
+        self.assertEqual(team['events'], [])
+        self.assertNotIn('smtpForm', self.client.get('/', base_url='https://example.com').text)
         for op in ('codes', 'remove-passkey'):  # The other way in belongs to the owner.
             self.assertEqual(self.post('security/'+op).status_code, 403)
         self.assertEqual(self.post('security/all').status_code, 200)
@@ -113,8 +113,10 @@ class Team(unittest.TestCase):
 
     def test_second_device_keeps_the_first(self):
         self.join(self.link(), b'phone')
+        self.switch(self.owner)
         self.join(self.link(), b'laptop')
-        self.assertEqual(self.post('security/list').json['people'], [{'name': 'Sam', 'devices': 2}])
+        self.switch(self.owner)
+        self.assertEqual(self.post('security/list').json['people'], [{'name': 'Sam', 'devices': 2, 'role':'readonly'}])
 
     def test_separate_accounts_still_work(self):
         with app.db() as c:
@@ -144,31 +146,12 @@ class Team(unittest.TestCase):
         return status
 
     def test_shared_password(self):
-        password = self.post('security/new-password').json['secret']
-        self.assertRegex(password, r'^(\w{4}-){4}\w{4}$')
-        self.assertNotIn(password.encode(), app.DB.read_bytes())
+        self.assertEqual(self.post('security/new-password').status_code,400)
         self.fresh_device()
-        for wrong in (dict(password='x'), dict(password=password, email='owner@example.com'), dict(password=''), dict(password=None)):
-            self.assertEqual(self.sign_in(**wrong), 403, wrong)
-        self.assertEqual(self.sign_in(password, ' Team@upkip.co.za'), 200)
-        team = self.post('security/list').json
-        self.assertEqual((team['person'], team['email']), ('Team', 'owner@example.com'))
-        self.assertNotIn('hash', str(team))
-        for op in ('codes', 'remove-passkey'):
-            self.assertEqual(self.post('security/'+op).status_code, 403)
-        self.assertEqual(self.post('security/invite', name='team').status_code, 400)
-        guest = self.client, self.headers
-        self.switch(self.owner)
-        changed = self.post('security/new-password').json['secret']
-        self.switch(guest)
-        self.assertEqual(self.post('security/list').status_code, 401)
-        self.assertEqual(self.sign_in(password), 403)
-        self.assertEqual(self.sign_in(changed), 200)
-        self.switch(self.owner)
-        self.post('security/password-off')
-        check_secure.s.build()  # A restart does not turn it on again.
-        self.fresh_device()
-        self.assertEqual(self.sign_in(changed), 403)
+        self.assertEqual(self.sign_in('old-shared-password'),403)
+        check_secure.s.build()
+        with app.db() as c:
+            self.assertIsNone(c.execute('SELECT hash FROM shared_password').fetchone()[0])
         self.assertIn('<form id="shared" hidden>', self.client.get('/login', base_url='https://example.com').text)
 
     def test_password_guessing_is_stopped(self):
@@ -183,4 +166,4 @@ class Team(unittest.TestCase):
             c.execute("INSERT INTO users(email,role,keyhash,active) VALUES('gone@example.com','staff','x',0)")
         check_secure.s.build()
         with app.db() as c:
-            self.assertEqual({tuple(r) for r in c.execute("SELECT role,active FROM users WHERE email<>'owner@example.com'")},{('owner',1),('owner',0)})
+            self.assertEqual({tuple(r) for r in c.execute("SELECT role,active FROM users WHERE email<>'owner@example.com'")},{('readonly',1),('readonly',0)})
