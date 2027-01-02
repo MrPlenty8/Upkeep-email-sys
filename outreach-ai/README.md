@@ -183,11 +183,11 @@ the link. It works once and for 24 hours. They then sign in with a fingerprint,
 face or PIN. Removing a person signs them out at once and leaves the others alone.
 Only the owner can use the access key, recovery codes and authenticator.
 
-There is also one shared email and password, meant to be temporary. It opens the
-same account and appears as Team in the activity list. While it is on, the sign-in
-page does not ask for an access key or authenticator code. Those stay available
-for recovery at `/login#recover`. Change it or turn it off
-under Security. The limit below cannot count the people who know it.
+The simplest way in is one team email and password. It has full control and appears
+as Team in the activity list. While it is on, the sign-in page asks for nothing
+else. The access key and authenticator code stay available for recovery at
+`/login#recover`. Change the password or turn it off under Security. The limit
+below cannot count the people who know it.
 
 Three people can have access, including the owner. Open links count.
 Change `MAX_PEOPLE` in `secure.py` to alter the limit. Anyone who already had

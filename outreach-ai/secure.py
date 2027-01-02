@@ -34,7 +34,7 @@ MAX_PEOPLE = 3     # The owner and two others. Open links count.
 # The first shared password, only as a salted hash of 20 random characters. It is saved once, then replaced or
 # turned off under Security, which this line never undoes.
 SHARED_EMAIL = 'team@upkip.co.za'
-SHARED_HASH = '98893e961d006d1ea0b449745ba5b406.2e4252696f4b697f3d3f1dd78b12f7820c9f9ff0fa8b67d7767d4661bb229890e595f8626d9f00bf0901e265472601cb8d7fe6c1f8bdee2f80cbc964b238ded1'
+SHARED_HASH = '775fb426d50f568c32677361a9acf000.dc0dfacdf481347833a8225b54832ee7a56b35cf3c4ab104898ab002fcd836d1ea0219944a6c1ee4f438313349453be5152a7ddc16000f7d6a63837389a87082'
 SHARED = 'Team'  # How a password sign-in appears in the activity list.
 LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'  # none that look alike
 FULL = f'Only {MAX_PEOPLE} people can have access. Remove someone or cancel a link first.'
@@ -80,11 +80,12 @@ def build():
         CREATE TABLE IF NOT EXISTS intake_key(id INTEGER PRIMARY KEY CHECK(id=1),sealed BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS passkeys(cred TEXT PRIMARY KEY,email TEXT,pub BLOB,counter INTEGER);
         CREATE TABLE IF NOT EXISTS shared_password(id INTEGER PRIMARY KEY CHECK(id=1),email TEXT,hash TEXT);
+        CREATE TABLE IF NOT EXISTS team_login(id INTEGER PRIMARY KEY CHECK(id=1),email TEXT,hash TEXT);
         CREATE TABLE IF NOT EXISTS links(name TEXT PRIMARY KEY,token_hash TEXT UNIQUE,expires INTEGER);
         CREATE TABLE IF NOT EXISTS events(ts INTEGER,email TEXT,event TEXT,ip TEXT,device TEXT);
         CREATE TABLE IF NOT EXISTS challenges(id TEXT PRIMARY KEY,value BLOB,expires INTEGER,purpose TEXT);
         """)
-        c.execute('INSERT OR IGNORE INTO shared_password VALUES(1,?,?)',(SHARED_EMAIL,SHARED_HASH))
+        c.execute('INSERT OR IGNORE INTO team_login VALUES(1,?,?)',(SHARED_EMAIL,SHARED_HASH or None))
         # Several people share the main account. An empty person is the owner.
         for table in ('passkeys','sessions'):
             if 'person' not in [r['name'] for r in c.execute(f'PRAGMA table_info({table})')]:
@@ -181,7 +182,7 @@ def build():
                 abort(401)
             g.person = row['person']
             g.email,g.role,g.fresh = row['email'],row['role'],row['verified']>g.now-300
-            g.role = staff_permissions.effective(c, owner, g.email, g.person, g.role)
+            g.role = 'owner' if g.person == SHARED else staff_permissions.effective(c, owner, g.email, g.person, g.role)
             g.token = session['csrf']
             if request.method=='POST' and request.headers.get('X-App-Token') != g.token:
                 abort(403)
@@ -347,7 +348,7 @@ def build():
         with app.db() as c:
             row = c.execute('SELECT last_step,cred FROM users WHERE email=?',(owner,)).fetchone()
             has_key=c.execute('SELECT 1 FROM passkeys JOIN users USING(email) WHERE active=1 AND (email=? OR ?=0)',(owner,owner_only(c))).fetchone()
-            shared=c.execute('SELECT hash FROM shared_password').fetchone()[0]
+            shared=c.execute('SELECT hash FROM team_login').fetchone()[0]
         pairing = not row['last_step']
         return (page('signin.html')
                 .replace('__PAIRING__', 'true' if pairing else 'false')
@@ -420,8 +421,15 @@ def build():
                 credential_current_sign_count=user['counter'],**verify(c,'login'))
             c.execute('UPDATE passkeys SET counter=? WHERE cred=?',(result.new_sign_count,cred['id']))
         elif op=='password':
-            # Shared credentials cannot identify a staff member or grant owner access.
-            raise ValueError('Use your individual passkey or owner recovery method.')
+            # One simple sign-in for the whole team, with full control. The owner asked for this.
+            saved = c.execute('SELECT email,hash FROM team_login').fetchone()
+            password = p['password'].strip()
+            if not saved['hash'] or len(password)>200:
+                raise ValueError()
+            good = secrets.compare_digest(saved['hash'],scramble(password,bytes.fromhex(saved['hash'].split('.')[0])))
+            if not good or p['email'].strip().lower()!=saved['email']:
+                raise ValueError()
+            user = dict(email=owner,person=SHARED)
         elif op=='key':
             email = p['email'].lower().strip()
             user = c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
@@ -998,7 +1006,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
         data.update(role=g.role)
         with app.db() as c:
             data['lists']=[dict(r) for r in c.execute('SELECT name,COUNT(*) AS size FROM lists GROUP BY name ORDER BY name')]
-            data['has_passkey']=bool(c.execute('SELECT 1 FROM passkeys WHERE email=? AND person=?',(g.email,g.person)).fetchone())
+            data['has_passkey']=g.person==SHARED or bool(c.execute('SELECT 1 FROM passkeys WHERE email=? AND person=?',(g.email,g.person)).fetchone())
             checks={r['name']:dict(r) for r in c.execute('SELECT * FROM connection_checks')}
         data['configured'].update(model=config[1],vendor='OpenCode Go' if config[0]=='opencode-go' else 'DeepSeek',
                                   check=checks.get('ai'))
@@ -1089,7 +1097,7 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                         events=[])
                 return dict(current=g.sid,owner=g.role=='owner',main=owner,only=owner_only(c),email=g.email,
                     person=g.person,limit=MAX_PEOPLE,
-                    shared=rows('SELECT email,hash IS NOT NULL AS active FROM shared_password')[0],
+                    shared=rows('SELECT email,hash IS NOT NULL AS active FROM team_login')[0],
                     links=rows("SELECT l.name,l.expires,COALESCE(r.role,'readonly') AS role FROM links l LEFT JOIN staff_link_roles r USING(token_hash)"),
                     people=rows("SELECT k.person AS name,COUNT(*) AS devices,COALESCE(a.role,'readonly') AS role FROM passkeys k LEFT JOIN staff_access a ON a.email=k.email AND a.person=k.person WHERE k.person<>'' GROUP BY k.email,k.person ORDER BY k.person"),
                     accounts=rows('SELECT email,role,active,EXISTS(SELECT 1 FROM passkeys k WHERE k.email=users.email AND (k.email<>? OR k.person=?)) AS passkey,last_step>0 AS fallback FROM users',g.email,g.person),
@@ -1099,6 +1107,8 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 return {'error':'Sign in again to confirm this change.'},428
             result={}
             target=p.get('email','').lower().strip()
+            if op in ('register','finish') and g.person==SHARED:  # It would keep working after the password changes.
+                return {'error':'The team sign-in uses a password only.'},400
             if op=='register':
                 return challenge(c,g.sid,registration_options(g.email,g.person))
             if op in ('codes','remove-passkey') and (g.person or not c.execute(
@@ -1127,10 +1137,8 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 result={'next':'/login'}
             elif op in ('new-password','password-off'):
                 require_owner()
-                if op=='new-password':
-                    return {'error':'Shared password sign-in is disabled. Invite individual staff passkeys.'},400
                 password='-'.join(''.join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(5)) if op=='new-password' else ''
-                c.execute('UPDATE shared_password SET hash=?',(scramble(password) if password else None,))
+                c.execute('UPDATE team_login SET hash=?',(scramble(password) if password else None,))
                 c.execute('DELETE FROM sessions WHERE person=? AND id<>?',(SHARED,g.sid if password else ''))
                 result={'secret':password} if password else {}
             elif op in ('invite','cancel','remove-person'):

@@ -101,4 +101,4 @@ class Permissions(unittest.TestCase):
         with app.db() as c:
             self.assertEqual(c.execute("SELECT role FROM staff_access WHERE person='Sam'").fetchone()[0],'operations')
             self.assertEqual(c.execute("SELECT role FROM users WHERE email='owner@example.com'").fetchone()[0],'owner')
-            self.assertIsNone(c.execute('SELECT hash FROM shared_password').fetchone()[0])
+            self.assertTrue(c.execute('SELECT hash FROM team_login').fetchone()[0])  # The team sign-in survives restarts.

@@ -13,7 +13,7 @@ def migrate(c, owner):
         c.execute("INSERT INTO security_migrations VALUES('staff-permissions-v1')")
     c.execute("UPDATE users SET role='owner' WHERE email=?", (owner,))
     c.execute("UPDATE users SET role='readonly' WHERE email<>? AND role NOT IN ('readonly','operations')", (owner,))
-    c.execute('UPDATE shared_password SET hash=NULL')
+    c.execute('UPDATE shared_password SET hash=NULL')  # Old table. The team sign-in is in team_login.
     c.execute("""INSERT OR IGNORE INTO staff_access(email,person)
         SELECT DISTINCT email,person FROM passkeys WHERE person<>''""")
     # Keep links' three-column schema compatible with the previous release.

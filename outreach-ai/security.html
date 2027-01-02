@@ -3,7 +3,7 @@
 <body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
 <section id="team"><h2>Team access</h2>
 <div id="adminTools" hidden>
-<p>Each staff member uses their own named passkey. Read-only staff can view enquiries; operations staff can also update enquiry handling. Only the main owner controls settings, campaigns, integrations and team access. Create another link with the same name to add a device without changing their role.</p>
+<p>Each staff member uses their own named passkey. Read-only staff can view enquiries; operations staff can also update enquiry handling. The main owner and anyone using the team email and password control everything. Create another link with the same name to add a device without changing their role.</p>
 <form id="invite">
 <div class="grid"><label>Their name<input name="name" required maxlength="40" autocomplete="off"></label>
 <label>Access<select name="role"><option value="readonly">Read-only enquiries</option><option value="operations">Operations enquiries</option></select></label>
@@ -16,7 +16,7 @@
 </div>
 <div id="accounts"></div>
 </section>
-<section id="password" hidden><h2>Shared password</h2><p id="sharedText"></p>
+<section id="password" hidden><h2>Team email and password</h2><p id="sharedText"></p>
 <div><button id="newBtn">Create new password</button><button id="offBtn">Turn off password</button></div></section>
 <section><h2>Sign-in methods</h2><p id="method"></p>
 <div><button id="addBtn">Set up passkey</button><button id="codesBtn">Generate recovery codes</button><button id="delBtn">Remove all passkeys</button></div>
@@ -53,8 +53,8 @@ async function load(){
    const p=row('accounts',a.email+(a.active?'':' · Suspended')+(a.passkey?' · Passkey registered':' · No passkey'));
    if(a.email===j.email){
      const main=a.fallback&&!j.person;$('codesBtn').hidden=!main;$('delBtn').hidden=!main||!a.passkey;
-     $('addBtn').textContent=a.passkey?'Add this device':'Set up passkey';
-     $('method').textContent=main?'Your access key and authenticator remain available. Store recovery codes offline.':'Use your passkey to sign in. If you lose your device, ask a teammate for a new link.'
+     $('addBtn').hidden=j.person==='Team';$('addBtn').textContent=a.passkey?'Add this device':'Set up passkey';
+     $('method').textContent=j.person==='Team'?'You are signed in with the team email and password.':main?'Your access key and authenticator remain available. Store recovery codes offline.':'Use your passkey to sign in. If you lose your device, ask a teammate for a new link.'
    }
    if(j.owner&&a.email!==j.main&&a.email!==j.email)for(const op of [a.active?'suspend':'enable','remove'])button(p,op,op,{email:a.email})
  }

@@ -145,14 +145,42 @@ class Team(unittest.TestCase):
                 self.headers['X-App-Token'] = session['csrf']
         return status
 
-    def test_shared_password(self):
-        self.assertEqual(self.post('security/new-password').status_code,400)
+    def test_team_email_and_password(self):
+        password = self.post('security/new-password').json['secret']
+        self.assertRegex(password, r'^(\w{4}-){4}\w{4}$')
+        self.assertNotIn(password.encode(), app.DB.read_bytes())
         self.fresh_device()
-        self.assertEqual(self.sign_in('old-shared-password'),403)
+        for wrong in (dict(password='x'), dict(password=password, email='owner@example.com'), dict(password=''), dict(password=None)):
+            self.assertEqual(self.sign_in(**wrong), 403, wrong)
+        self.assertEqual(self.sign_in(password, ' Team@upkip.co.za'), 200)
+        team = self.post('security/list').json
+        self.assertEqual((team['person'], team['owner']), ('Team', True))
+        self.assertNotIn('hash', str(team))
+        self.assertIn('smtpForm', self.client.get('/', base_url='https://example.com').text)  # Full control.
+        self.assertTrue(self.client.get('/api/state', base_url='https://example.com').json['has_passkey'])
+        for op in ('codes', 'remove-passkey'):  # Recovery belongs to the owner.
+            self.assertEqual(self.post('security/'+op).status_code, 403)
+        for op in ('register', 'finish'):
+            self.assertEqual(self.post('security/'+op).status_code, 400)
+        self.assertEqual(self.post('security/invite', name='team').status_code, 400)
+        guest = self.client, self.headers
+        self.switch(self.owner)
+        changed = self.post('security/new-password').json['secret']
+        self.switch(guest)
+        self.assertEqual(self.post('security/list').status_code, 401)
+        self.assertEqual(self.sign_in(password), 403)
+        check_secure.s.build()  # A restart keeps the current password.
+        self.assertEqual(self.sign_in(changed), 200)
+
+    def test_team_password_stays_off(self):
+        login = lambda: self.client.get('/login', base_url='https://example.com').text
+        self.assertIn('<form id="shared" >', login())  # On from the start, without access codes.
+        self.assertIn('<form id="sign" hidden>', login())
+        self.assertEqual(self.post('security/password-off').status_code, 200)
         check_secure.s.build()
-        with app.db() as c:
-            self.assertIsNone(c.execute('SELECT hash FROM shared_password').fetchone()[0])
-        self.assertIn('<form id="shared" hidden>', self.client.get('/login', base_url='https://example.com').text)
+        self.fresh_device()
+        self.assertEqual(self.sign_in('anything'), 403)
+        self.assertIn('<form id="shared" hidden>', login())
 
     def test_password_guessing_is_stopped(self):
         self.fresh_device()
