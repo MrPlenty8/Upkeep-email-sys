@@ -61,11 +61,9 @@ class Team(unittest.TestCase):
         sam = self.join(token, b'sam')
         self.assertEqual(self.post('auth/join-options', invite=token).status_code, 403)  # works once
         team = self.post('security/list').json
-        self.assertEqual((team['email'], team['person'], team['owner']), ('owner@example.com', 'Sam', False))
-        self.assertEqual(team['people'], [])  # Staff cannot inspect other identities.
-        self.assertEqual(len(team['accounts']), 1)
-        self.assertEqual(team['events'], [])
-        self.assertNotIn('smtpForm', self.client.get('/', base_url='https://example.com').text)
+        self.assertEqual((team['email'], team['person'], team['owner']), ('owner@example.com', 'Sam', True))
+        self.assertEqual([p['name'] for p in team['people']], ['Sam'])
+        self.assertIn('smtpForm', self.client.get('/', base_url='https://example.com').text)
         for op in ('codes', 'remove-passkey'):  # The other way in belongs to the owner.
             self.assertEqual(self.post('security/'+op).status_code, 403)
         self.assertEqual(self.post('security/all').status_code, 200)
@@ -116,7 +114,7 @@ class Team(unittest.TestCase):
         self.switch(self.owner)
         self.join(self.link(), b'laptop')
         self.switch(self.owner)
-        self.assertEqual(self.post('security/list').json['people'], [{'name': 'Sam', 'devices': 2, 'role':'readonly'}])
+        self.assertEqual(self.post('security/list').json['people'], [{'name': 'Sam', 'devices': 2, 'role':'owner'}])
 
     def test_separate_accounts_still_work(self):
         with app.db() as c:

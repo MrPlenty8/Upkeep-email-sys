@@ -4,6 +4,8 @@ This change connects the existing CodeIgniter website to the existing signed Fla
 
 ## Staff access changes
 
+**Changed since on 2 January 2027, at the owner's request:** the team email and password sign-in is back on, and named staff have full control by default. Existing named staff were moved to full control once. The limited roles below can still be chosen for a person. Where the points below differ, this note applies.
+
 - The configured main owner retains owner access through their personal passkey or access-key/authenticator recovery flow.
 - Existing named staff passkeys become read-only on first upgrade. Legacy separate users are demoted from historic automatically assigned roles. Named staff are distinguished by their passkey identity and person label even though the existing schema stores them under the main account email.
 - New invitations default to read-only. An owner can select operations access or change a named staff member's role from Security. Adding a second device preserves the person's existing role. Role changes revoke that person's sessions.

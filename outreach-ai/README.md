@@ -177,11 +177,14 @@ the empty app can be deleted in GitHub under Developer settings.
 
 ## Access
 
-Everyone shares the owner's account, and each person has their own named passkey,
-so there is no shared password. Under Team access, type a name and send that person
+Everyone shares the owner's account, and each person can have their own named passkey. Under Team access, type a name and send that person
 the link. It works once and for 24 hours. They then sign in with a fingerprint,
 face or PIN. Removing a person signs them out at once and leaves the others alone.
 Only the owner can use the access key, recovery codes and authenticator.
+
+Named people have full control. An owner can choose less for someone under Team
+access: Operations can only view and update enquiries, and Read-only can only view
+them. Changing this signs that person out.
 
 The simplest way in is one team email and password. It has full control and appears
 as Team in the activity list. While it is on, the sign-in page asks for nothing

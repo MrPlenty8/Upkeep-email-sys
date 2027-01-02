@@ -83,10 +83,34 @@ class Permissions(unittest.TestCase):
         self.assertEqual(self.post('security/invite',name='Other').status_code,403)
         self.assertEqual(self.post('api/intake-key').status_code,403)
         self.switch(self.owner)
-        self.assertEqual(self.post('security/staff-role',name='Sam',role='owner').status_code,400)
+        self.assertEqual(self.post('security/staff-role',name='Sam',role='admin').status_code,400)
         self.assertEqual(self.post('security/staff-role',name='Sam',role='readonly').status_code,200)
         self.switch(staff)
         self.assertEqual(self.post('api/request-status',id='job',handling='closed').status_code,401)
+
+    def test_named_staff_have_full_control_by_default(self):
+        reply=self.post('security/invite',name='Sam')
+        self.join(reply.json['secret'].split('#invite=')[1],b'sam')
+        self.assertTrue(self.post('security/list').json['owner'])
+        self.assertIn('smtpForm',self.client.get('/',base_url='https://example.com').text)
+        self.assertEqual(self.post('api/intake-key').status_code,200)
+        self.assertEqual(self.post('security/invite',name='Ana').status_code,200)
+        self.assertEqual(self.post('security/codes').status_code,403)  # Recovery belongs to the main owner.
+
+    def test_existing_staff_get_full_control_once(self):
+        staff=self.staff('readonly')
+        role=lambda:self.client.get('/api/state',base_url='https://example.com').json['role']
+        self.assertEqual(role(),'readonly')
+        with app.db() as c:
+            c.execute("INSERT INTO users(email,role,keyhash) VALUES('old@example.com','readonly','x')")
+            c.execute("DELETE FROM security_migrations WHERE name='staff-full-control-v1'")
+        check_secure.s.build()
+        with app.db() as c:
+            self.assertEqual({r[0] for t in ('users','staff_access') for r in c.execute('SELECT role FROM '+t)},{'owner'})
+            c.execute("UPDATE staff_access SET role='readonly'")
+        check_secure.s.build()
+        with app.db() as c:
+            self.assertEqual(c.execute('SELECT role FROM staff_access').fetchone()[0],'readonly')
 
     def test_staff_cannot_revoke_owner_session(self):
         owner_session=self.post('security/list').json['current']

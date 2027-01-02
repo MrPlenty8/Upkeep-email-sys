@@ -1147,9 +1147,9 @@ Only state facts given in app_state. You cannot send by yourself: the person pic
                 if not target:
                     return {'error':'Enter a name of up to 40 characters.'},400
                 if op=='invite':
-                    role=p.get('role','readonly')
+                    role=p.get('role','owner')
                     if role not in staff_permissions.ROLES:
-                        return {'error':'Choose readonly or operations.'},400
+                        return {'error':'Choose full control, operations or read-only.'},400
                     if seats(c,'name:'+target)>=MAX_PEOPLE:
                         return {'error':FULL},409
                     key=secrets.token_urlsafe(32)

@@ -3,10 +3,10 @@
 <body class="subpage security"><div class="shell"><a class="product" href="/">Outreach AI</a><span class="spacer"></span><a href="/">Back to dashboard</a></div><main><header class="bar"><h1>Security &amp; users</h1><div class="row"><button id="exitBtn">Sign out</button><button id="allBtn">Sign out everywhere</button></div></header><p id="msg" role="alert"></p>
 <section id="team"><h2>Team access</h2>
 <div id="adminTools" hidden>
-<p>Each staff member uses their own named passkey. Read-only staff can view enquiries; operations staff can also update enquiry handling. The main owner and anyone using the team email and password control everything. Create another link with the same name to add a device without changing their role.</p>
+<p>Everyone here has full control unless you choose less for them. Operations staff can only view and update enquiries, and read-only staff can only view them. The team email and password always gives full control. Create another link with the same name to add a device without changing their role.</p>
 <form id="invite">
 <div class="grid"><label>Their name<input name="name" required maxlength="40" autocomplete="off"></label>
-<label>Access<select name="role"><option value="readonly">Read-only enquiries</option><option value="operations">Operations enquiries</option></select></label>
+<label>Access<select name="role"><option value="owner">Full control</option><option value="readonly">Read-only enquiries</option><option value="operations">Operations enquiries</option></select></label>
 </div>
 <button>Create sign-in link</button>
 </form>
@@ -25,6 +25,7 @@
 <section><h2>Active sessions</h2><div id="sessions"></div></section>
 <section><h2>Recent activity · UTC</h2><div id="eventsList"></div></section>
 </main><script>
+const ACCESS={owner:'Full control',operations:'Operations',readonly:'Read-only'};
 const $=id=>document.getElementById(id),date=t=>new Date(t*1000).toISOString().slice(0,19).replace('T',' ');
 async function api(op,data={}){
  const r=await fetch('/security/'+op,{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':'__TOKEN__'},body:JSON.stringify(data)});
@@ -40,14 +41,14 @@ async function load(){
  $('sharedText').textContent=j.shared.active?'On. Anyone with the email '+j.shared.email+' and the password can sign in, so the limit of three people does not apply to it. Create a new password if it may have leaked: everyone using the old one is signed out.':'Off. Create a password to let people sign in with '+j.shared.email+'.';
  $('offBtn').hidden=!j.shared.active;
  $('pending').replaceChildren();
- for(const {name,expires} of j.links){
+ for(const {name,expires,role} of j.links){
    const p=row('pending',name+' · '+(expires<Date.now()/1000?'Link expired':'Link waiting until '+date(expires)+' UTC'));
-   button(p,'New link','invite',{name});button(p,'Cancel link','cancel',{name})
+   button(p,'New link','invite',{name,role});button(p,'Cancel link','cancel',{name})
  }
  for(const {name,devices,role} of j.people){
-   const p=row('accounts',name+(name===j.person?' (you)':'')+' · '+role+' · '+devices+(devices===1?' device':' devices'));
+   const p=row('accounts',name+(name===j.person?' (you)':'')+' · '+ACCESS[role]+' · '+devices+(devices===1?' device':' devices'));
    button(p,'Add device','invite',{name});if(name!==j.person)button(p,'Remove','remove-person',{name})
-   button(p,role==='operations'?'Make read-only':'Allow operations','staff-role',{name,role:role==='operations'?'readonly':'operations'});
+   if(name!==j.person)for(const other in ACCESS)if(other!==role)button(p,'Change to '+ACCESS[other].toLowerCase(),'staff-role',{name,role:other});
  }
  for(const a of j.accounts){
    const p=row('accounts',a.email+(a.active?'':' · Suspended')+(a.passkey?' · Passkey registered':' · No passkey'));
@@ -63,9 +64,10 @@ async function load(){
 }
 async function run(op,data={}){
  try{
- const prompt=op==='invite'?'Create an individual sign-in link for '+data.name+'? New staff receive '+(data.role||'readonly')+' access. Existing staff keep their role.':
+ const prompt=op==='invite'?'Create an individual sign-in link for '+data.name+'? New staff receive '+ACCESS[data.role||'owner'].toLowerCase()+' access. Existing staff keep their role.':
  op==='new-password'?'Create a new shared password? The old one stops working.':
  op==='password-off'?'Turn off the shared password? Everyone using it is signed out.':
+ op==='staff-role'?'Change '+data.name+' to '+ACCESS[data.role].toLowerCase()+'? They are signed out and can sign in again.':
  op==='remove-person'?'Remove '+data.name+'? They are signed out at once and cannot sign in again.':
  op==='register'?'Create a passkey on this device? Your other devices keep working.':
  'Confirm '+op+' '+(data.name||data.email||'')+'?';
